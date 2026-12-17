@@ -11,6 +11,7 @@ from matplotlib.colors import LogNorm, Normalize
 import matplotlib.pyplot as plt
 from matplotlib.patches import Polygon
 from datetime import datetime
+from types import SimpleNamespace
 import time
 
 class bounding_box:
@@ -327,7 +328,8 @@ class Mesh:
             grid.save(filename, binary = False)
             return
 
-        nbeta = len(params.betas)
+        betas = getattr(results, 'betas', params.betas)
+        nbeta = len(betas)
 
         def beta_mean(field, i):
             # mean model for the i-th beta, before or after post_process
@@ -340,7 +342,7 @@ class Mesh:
                 return field[i::nbeta].mean(axis=0)
             return field[i]
 
-        for i, beta in enumerate(params.betas):
+        for i, beta in enumerate(betas):
             grid.cell_data['Modeled Velocity']  = np.column_stack((beta_mean(results.Ve, i), beta_mean(results.Vn, i)))
             grid.cell_data['Modeled Strain']  = np.column_stack((beta_mean(results.Exx, i), beta_mean(results.Exy, i), beta_mean(results.Eyy, i)))
 
@@ -450,56 +452,82 @@ class inversion_results:
         pickle.dump(self,output)
         output.close()
 
-def Inversion(mesh):
-    # Generates Ge_x, Ge_y, Gn_x, Gn_y
-    results=inversion_results()
-
-    d = np.concatenate([mesh.vel_centroids.Ve[mesh.ind], mesh.vel_centroids.Vn[mesh.ind]])
-    sig = np.concatenate([mesh.vel_centroids.Sige[mesh.ind], mesh.vel_centroids.Sign[mesh.ind]])
+def build_system(mesh):
+    """Data, weights, Green's functions and regularization shared by every beta."""
+    s = SimpleNamespace(creeping=mesh.creeping)
+    s.d = np.concatenate([mesh.vel_centroids.Ve[mesh.ind], mesh.vel_centroids.Vn[mesh.ind]])
+    s.sig = np.concatenate([mesh.vel_centroids.Sige[mesh.ind], mesh.vel_centroids.Sign[mesh.ind]])
 
     Gpoint = tools.build_G_pointforce(mesh)
 
     if mesh.creeping:
         Gcreep = tools.build_G_creep(mesh)
 
-        GVe = np.concatenate([Gpoint.GVe,  Gcreep.Geast], axis=1)
-        GVn = np.concatenate([Gpoint.GVn, Gcreep.Gnorth], axis=1)
-        GExx = np.concatenate([Gpoint.GExx, Gcreep.GExx], axis=1)
-        GExy = np.concatenate([Gpoint.GExy, Gcreep.GExy], axis=1)
-        GEyy = np.concatenate([Gpoint.GEyy, Gcreep.GEyy], axis=1)
+        s.GVe = np.concatenate([Gpoint.GVe,  Gcreep.Geast], axis=1)
+        s.GVn = np.concatenate([Gpoint.GVn, Gcreep.Gnorth], axis=1)
+        s.GExx = np.concatenate([Gpoint.GExx, Gcreep.GExx], axis=1)
+        s.GExy = np.concatenate([Gpoint.GExy, Gcreep.GExy], axis=1)
+        s.GEyy = np.concatenate([Gpoint.GEyy, Gcreep.GEyy], axis=1)
 
     else:
-        GVe = Gpoint.GVe
-        GVn = Gpoint.GVn
-        GExx = Gpoint.GExx
-        GExy = Gpoint.GExy
-        GEyy = Gpoint.GEyy
-    
-    G = np.concatenate([GVe[mesh.ind,:],GVn[mesh.ind,:]])
+        s.GVe = Gpoint.GVe
+        s.GVn = Gpoint.GVn
+        s.GExx = Gpoint.GExx
+        s.GExy = Gpoint.GExy
+        s.GEyy = Gpoint.GEyy
+
+    s.G = np.concatenate([s.GVe[mesh.ind,:],s.GVn[mesh.ind,:]])
     # data-weighted design matrix
-    Gw = G/sig[:, np.newaxis]
+    s.Gw = s.G/s.sig[:, np.newaxis]
 
     numobs = mesh.nodes.shape[0]*2
-    
-    L = np.eye((numobs))
-    
+
+    s.L = np.eye((numobs))
+    s.Lcreep = None
+    s.creep_rates = None
+
     # if creeping...
     if mesh.creeping:
         numfaults = mesh.PatchCreepRates.shape[0]
-        L = np.hstack((L,np.zeros((numobs, numfaults))))
-        Lcreep = np.hstack((np.zeros((numfaults,numobs)),
-                            np.eye(numfaults)))
+        s.L = np.hstack((s.L,np.zeros((numobs, numfaults))))
+        s.Lcreep = np.hstack((np.zeros((numfaults,numobs)),
+                              np.eye(numfaults)))
+        s.creep_rates = np.ravel(params.Wcreep * mesh.PatchCreepRates)
+    return s
 
 
-    for beta in params.betas:
+def stacked_system(s, beta):
+    """Weighted, regularized least-squares system [Gw; beta*L; Wcreep*Lcreep] m = d0."""
+    GL = np.vstack((s.Gw, beta * s.L))
+    d0 = np.concatenate((s.d/s.sig, np.zeros((s.L.shape[0], ))))
 
-        GL = np.vstack((Gw, beta * L))
-        d0=np.concatenate((d/sig  ,np.zeros((L.shape[0], ))))
+    if s.creeping:
+        GL = np.vstack((GL, params.Wcreep * s.Lcreep))
+        d0 = np.concatenate((d0, s.creep_rates))
+    return GL, d0
 
-        if mesh.creeping:
-            GL=np.vstack((GL, params.Wcreep * Lcreep))
-            d0=np.concatenate((d0,np.ravel(params.Wcreep * mesh.PatchCreepRates)))
 
+def normal_matrix(s, beta):
+    """Normal-equation matrix of stacked_system(s, beta)."""
+    A = s.Gw.T @ s.Gw + beta**2 * s.L.T @ s.L
+    if s.creeping:
+        A += params.Wcreep**2 * s.Lcreep.T @ s.Lcreep
+    return A
+
+
+def Inversion(mesh, betas=None):
+    """Invert for each beta in `betas` (default params.betas)."""
+    betas = list(params.betas if betas is None else betas)
+    results=inversion_results()
+    results.betas = betas
+
+    s = build_system(mesh)
+    d, sig, G, Gw, L = s.d, s.sig, s.G, s.Gw, s.L
+    GVe, GVn, GExx, GExy, GEyy = s.GVe, s.GVn, s.GExx, s.GExy, s.GEyy
+
+    for beta in betas:
+
+        GL, d0 = stacked_system(s, beta)
 
         print("Performing inversion")
 
@@ -549,9 +577,7 @@ def Inversion(mesh):
         # Propagate errors to strain rate
         if params.uncertainty:
             # normal equations of the weighted system GL; each block's weight enters squared
-            Ginv = Gw.T @ Gw + beta**2 * L.T @ L
-            if mesh.creeping:
-                Ginv += params.Wcreep**2 * Lcreep.T @ Lcreep
+            Ginv = normal_matrix(s, beta)
             if params.twostep:
                 Ginv += params.gamma**2 * L_iter.T @ L_iter
 
