@@ -485,7 +485,9 @@ def map_lcurve(lc, betas, window=None, chi2_type=None, fig=None, name=None, show
             if i == 0:
                 x, y = lc.misfit, lc.model_norm
                 bx, by = lcurve_points_at(lc, betas)
-                fig.basemap(region=_log_region(x, y), projection=f"X{width}cl/8cl",
+                region = _log_region(x, y)
+                region[1] *= 2.5                 # room for the beta labels right of the stars
+                fig.basemap(region=region, projection=f"X{width}cl/8cl",
                             frame=["WSne", "xa1pf3+lResidual norm squared ||(d - Gm)/@~s@~||@+2@+",
                                    "ya1pf3+lBody-force norm squared ||m||@+2@+"])
             else:

@@ -14,6 +14,15 @@ conda activate BforStrain
 
 Then the code can be executed with the data provided using ``run.ipynb``.
 
+``california_test.ipynb`` runs the same analysis on a southern/central California sub-domain (lon -123 to -115, lat 32 to 38, 50 km node spacing) and demonstrates choosing beta from an L-curve.
+
+### Choosing beta
+
+* **Fixed betas** (``params.lcurve = False``, default): the inversion uses the list ``params.betas``.
+* **L-curve** (``params.lcurve = True``): ``lcurve.choose_betas(mesh)`` sweeps ``lcurve_points`` log-spaced betas over ``10**lcurve_range`` (default 0.1 to 100), keeps the interval where the reduced chi2 lies in ``chi2_window`` (default 1 to 3) and returns ``n_betas`` log-spaced betas inside it. ``chi2_type = 'N'`` uses sum((d - Gm)/sigma)^2 / N, as printed by the inversion; ``'dof'`` divides by N minus the effective number of parameters (trace of the hat matrix). ``gmt_plots.map_lcurve`` plots the L-curve and chi2 against beta.
+
+Either way, pass the betas to ``bFS.Inversion(mesh, betas)``. With ``params.uncertainty = True``, ``params.num`` samples are drawn for each beta from the posterior N(m, Cov), which is exact for this linear-Gaussian problem, and the realizations of all betas are pooled. Each beta with uncertainty keeps five covariance matrices of size (number of triangles)^2 in memory, so the number of betas, not ``num``, sets most of the memory and run time.
+
 Conceptual project structure:
 ```
 BforStrain
