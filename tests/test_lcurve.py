@@ -58,3 +58,43 @@ def test_save_vtk_names_files_by_the_betas_used(tmp_path):
     res.post_process()
     mesh.save_vtk(results=res, filename=str(tmp_path / "out.vtk"))
     assert sorted(p.name for p in tmp_path.glob("*.vtk")) == ["out_beta_4.0.vtk", "out_beta_8.0.vtk"]
+
+
+# --- Task 2: lcurve.sweep
+
+SWEEP_BETAS = np.logspace(-1, 2, 8)
+
+
+def test_sweep_norms_trade_off_monotonically():
+    import lcurve
+    lc = lcurve.sweep(make_tiny_mesh(), SWEEP_BETAS)
+    np.testing.assert_allclose(lc.betas, SWEEP_BETAS)
+    assert np.all(np.diff(lc.misfit) > 0)
+    assert np.all(np.diff(lc.model_norm) < 0)
+
+
+def test_sweep_chi2_N_matches_inversion():
+    import lcurve
+    fixed_mode()
+    mesh = make_tiny_mesh()
+    lc = lcurve.sweep(mesh, SWEEP_BETAS[[1, 5]])
+    np.testing.assert_allclose(lc.chi2_N, bFS.Inversion(mesh, SWEEP_BETAS[[1, 5]]).chi2)
+
+
+def test_sweep_effective_dof_and_chi2_dof():
+    import lcurve
+    lc = lcurve.sweep(make_tiny_mesh(), SWEEP_BETAS)
+    assert np.all((lc.dof_eff > 0) & (lc.dof_eff < lc.N))
+    assert np.all(np.diff(lc.dof_eff) < 0)
+    np.testing.assert_allclose(lc.chi2_dof, lc.misfit / (lc.N - lc.dof_eff))
+    np.testing.assert_allclose(lc.chi2_N, lc.misfit / lc.N)
+
+
+def test_sweep_model_norm_excludes_creep_parameters():
+    import lcurve
+    mesh = make_tiny_mesh(patch_ends=[[-2, 5, 2, 5]], patch_ids=[1], rates=[3.])
+    lc = lcurve.sweep(mesh, [1.0])
+    fixed_mode()
+    m = bFS.Inversion(mesh, [1.0]).mhats[0]
+    nbf = mesh.nodes.shape[0] * 2
+    assert lc.model_norm[0] == pytest.approx(np.sum(m[:nbf] ** 2))
