@@ -515,9 +515,30 @@ def normal_matrix(s, beta):
     return A
 
 
+SAMPLING = ('joint', 'independent')
+COVARIANCES = ('estimator', 'posterior')
+
+
 def Inversion(mesh, betas=None):
-    """Invert for each beta in `betas` (default params.betas)."""
+    """Invert for each beta in `betas` (default params.betas).
+
+    With params.uncertainty, params.num realizations are drawn for each beta around the best fit
+    from the body-force covariance Cov_m chosen by params.covariance:
+      'estimator': A^-1 Gw^T Gw A^-1, the scatter of the damped estimate due to data noise
+      'posterior': A^-1, the Bayesian posterior covariance with the damping as a Gaussian prior
+    (A = Gw^T Gw + beta^2 L^T L + ..., the normal-equation matrix), and params.sampling:
+      'joint'      : draw body forces m_r ~ N(m_hat, Cov_m) and map each through all Green's
+                     functions, so Exx, Exy, Eyy, Ve, Vn of a realization are consistent
+      'independent': legacy; draw each field separately from its own covariance, ignoring the
+                     cross-covariances between fields (slow: one eigendecomposition per field)
+    """
     betas = list(params.betas if betas is None else betas)
+    sampling = getattr(params, 'sampling', 'joint')
+    covariance = getattr(params, 'covariance', 'estimator')
+    if sampling not in SAMPLING:
+        raise ValueError(f"params.sampling must be one of {SAMPLING}, got {sampling!r}")
+    if covariance not in COVARIANCES:
+        raise ValueError(f"params.covariance must be one of {COVARIANCES}, got {covariance!r}")
     results=inversion_results()
     results.betas = betas
 
@@ -581,13 +602,32 @@ def Inversion(mesh, betas=None):
             if params.twostep:
                 Ginv += params.gamma**2 * L_iter.T @ L_iter
 
+        if params.uncertainty and sampling == 'joint':
+            # body-force perturbations dM (n_params x num) with covariance Cov_m
+            tic = time.time()
+            rng = np.random.default_rng()
+            R = scipy.linalg.cholesky(Ginv)            # Ginv = R^T R
+            if covariance == 'estimator':
+                # Cov_m = G# G#^T with G# = Ginv^-1 Gw^T, so G# z has covariance Cov_m for z ~ N(0, I)
+                Gsharp = scipy.linalg.cho_solve((R, False), Gw.T)
+                dM = Gsharp @ rng.standard_normal((Gw.shape[0], params.num))
+            else:
+                # R^-1 z has covariance R^-1 R^-T = Ginv^-1
+                dM = scipy.linalg.solve_triangular(R, rng.standard_normal((Ginv.shape[0], params.num)))
+            T = time.time() - tic
+            print(f"Sampled {params.num} body-force realizations in: {T:.1f} seconds")
+
+        elif params.uncertainty:
             tic = time.time()
             Gsharp = scipy.linalg.lstsq(Ginv,Gw.T,lapack_driver='gelsy')[0]
             T = time.time() - tic
             print(f"Completed uncertainty inversion in: {T:.1f} seconds")
 
             # Error propagation for strain rates
-            Cov_bf = Gsharp @ Gsharp.T  # Note, data covariance is excluded because Gw is weighted
+            if covariance == 'estimator':
+                Cov_bf = Gsharp @ Gsharp.T  # Note, data covariance is excluded because Gw is weighted
+            else:
+                Cov_bf = scipy.linalg.inv(Ginv)
             Cov_exx = GExx @ Cov_bf @ GExx.T
             Cov_exy = GExy @ Cov_bf @ GExy.T
             Cov_eyy = GEyy @ Cov_bf @ GEyy.T
@@ -614,7 +654,13 @@ def Inversion(mesh, betas=None):
 
         # for each results vector, generate a set of n (specified as params.num) noisey data points
         # noise generated using covariance matrices computed above
-        if params.uncertainty:
+        if params.uncertainty and sampling == 'joint':
+            Exxs = Exxs[:, None] + GExx @ dM
+            Exys = Exys[:, None] + GExy @ dM
+            Eyys = Eyys[:, None] + GEyy @ dM
+            Ves  = Ves[:, None]  + GVe @ dM
+            Vns  = Vns[:, None]  + GVn @ dM
+        elif params.uncertainty:
             print("Generating uncertainty matrices. Warning: this is very slow.")
             J = np.zeros(Cov_exx.shape[0])  
             # Generate Exx realizations

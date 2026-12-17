@@ -177,8 +177,8 @@ def test_choose_betas_lcurve_mode_uses_params():
 
 
 def test_params_defaults_keep_fixed_betas():
-    import importlib
-    p = importlib.reload(params)
+    import runpy, types
+    p = types.SimpleNamespace(**runpy.run_path("params.py"))   # fresh, unaffected by other tests
     assert p.lcurve is False and p.lcurve_range == [-1, 2] and p.chi2_window == [1, 3]
     assert p.chi2_type == "N" and p.lcurve_points == 30 and p.n_betas == 5
     assert p.lcurve_rule == "corner" and p.corner_width == 0.5

@@ -52,6 +52,13 @@ n_betas = 5
 uncertainty = False
 # number of posterior realizations of strain rate for each beta value (fixed or L-curve)
 num = 50
+# how realizations are drawn (see bForStrain.Inversion):
+#   'joint'      : sample body forces and map them through all Green's functions (consistent tensors)
+#   'independent': legacy; sample Exx, Exy, Eyy, Ve, Vn separately, ignoring their cross-covariances
+sampling = 'joint'
+# body-force covariance: 'estimator' = A^-1 G^T G A^-1 (data-noise scatter of the damped estimate,
+# as in the original code); 'posterior' = A^-1 (Bayesian posterior, damping as a Gaussian prior)
+covariance = 'estimator'
 # relative weight on fitting creep rate data (creeping faults)
 Wcreep = 1
 # optional two-step minimization of strain rates below threshold value
