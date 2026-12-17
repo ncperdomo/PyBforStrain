@@ -20,7 +20,7 @@ Then the code can be executed with the data provided using ``run.ipynb``.
 
 * **Fixed betas** (``params.lcurve = False``, default): the inversion uses the list ``params.betas``.
 * **L-curve** (``params.lcurve = True``): ``lcurve.choose_betas(mesh)`` sweeps ``lcurve_points`` log-spaced betas over ``10**lcurve_range`` (default 0.1 to 100) and returns ``n_betas`` log-spaced betas chosen by ``lcurve_rule``:
-  * ``'corner'`` (default): betas from corner/10^w to corner*10^w, w = ``corner_width`` (default 0.5 decade), around the L-curve corner, the point of maximum curvature of the linear curve (body-force norm squared against residual norm squared) with both axes normalized to [0, 1].
+  * ``'corner'`` (default): betas from corner*10^lo to corner*10^hi, (lo, hi) = ``corner_range`` in decades (default [-0.25, 1], leaning towards smoother models; lo <= 0 <= hi, and the corner is always one of the betas), around the L-curve corner, the point of maximum curvature of the linear curve (body-force norm squared against residual norm squared) with both axes normalized to [0, 1].
   * ``'chi2'``: the interval where the reduced chi2 lies in ``chi2_window`` (default 1 to 3). ``chi2_type = 'N'`` uses sum((d - Gm)/sigma)^2 / N, as printed by the inversion; ``'dof'`` divides by N minus the effective number of parameters (trace of the hat matrix).
 
   ``gmt_plots.map_lcurve`` plots the L-curve (linear axes, or ``log=True``), marking the corner and the selected betas; ``chi2_panel=True`` adds a panel with the reduced chi2 against beta.

@@ -5,7 +5,9 @@ With params.lcurve = True, choose_betas() sweeps params.lcurve_points log-spaced
 
 * 'corner' (default): around the corner of the L-curve, the point of maximum curvature of the
   linear curve (body-force norm squared against residual norm squared) with both axes
-  normalized to [0, 1]; betas span corner / 10**corner_width ... corner * 10**corner_width.
+  normalized to [0, 1]; betas span corner * 10**lo ... corner * 10**hi with
+  (lo, hi) = params.corner_range (lo <= 0 <= hi, e.g. [-0.25, 1] leans to the smoother side),
+  and always include the corner itself.
 * 'chi2': the beta interval whose reduced chi2 (params.chi2_type) lies in params.chi2_window.
 
 With params.lcurve = False it returns the fixed params.betas. Pass the betas to
@@ -140,12 +142,19 @@ def find_corner(lc):
     return float(betas[i])
 
 
-def select_corner_betas(lc, width=0.5, n=5):
-    """n log-spaced betas from corner / 10**width to corner * 10**width."""
+def select_corner_betas(lc, corner_range=(-0.25, 1.0), n=5):
+    """n log-spaced betas from corner * 10**lo to corner * 10**hi, (lo, hi) = corner_range in
+    decades with lo <= 0 <= hi; the grid point nearest the corner is replaced by the corner, so
+    the corner model is always included. Positive hi favours smoother (larger-beta) models."""
+    lo, hi = (float(v) for v in corner_range)
+    if not lo <= 0.0 <= hi:
+        raise ValueError(f"corner_range must satisfy lo <= 0 <= hi so it contains the corner, got {list(corner_range)}")
     c = np.log10(find_corner(lc))
     if n == 1:
         return np.array([10 ** c])
-    return np.logspace(c - width, c + width, n)
+    grid = np.linspace(c + lo, c + hi, n)
+    grid[np.argmin(np.abs(grid - c))] = c
+    return 10 ** grid
 
 
 def choose_betas(mesh):
@@ -158,9 +167,9 @@ def choose_betas(mesh):
         raise ValueError(f"params.lcurve_rule must be one of {RULES}, got {rule!r}")
     lc = sweep(mesh, np.logspace(*params.lcurve_range, params.lcurve_points))
     if rule == "corner":
-        betas = select_corner_betas(lc, params.corner_width, params.n_betas)
-        print(f"L-curve corner at beta = {find_corner(lc):.3g}; using {len(betas)} betas within "
-              f"+/- {params.corner_width} decade: " + ", ".join(f"{b:.3g}" for b in betas))
+        betas = select_corner_betas(lc, params.corner_range, params.n_betas)
+        print(f"L-curve corner at beta = {find_corner(lc):.3g}; using {len(betas)} betas over "
+              f"corner * 10**{list(params.corner_range)}: " + ", ".join(f"{b:.3g}" for b in betas))
     else:
         betas = select_betas(lc, params.chi2_window, params.chi2_type, params.n_betas)
         print(f"L-curve: chi2_{params.chi2_type} in {list(params.chi2_window)} for beta "

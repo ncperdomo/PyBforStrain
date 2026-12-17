@@ -181,7 +181,7 @@ def test_params_defaults_keep_fixed_betas():
     p = types.SimpleNamespace(**runpy.run_path("params.py"))   # fresh, unaffected by other tests
     assert p.lcurve is False and p.lcurve_range == [-1, 2] and p.chi2_window == [1, 3]
     assert p.chi2_type == "N" and p.lcurve_points == 30 and p.n_betas == 5
-    assert p.lcurve_rule == "corner" and p.corner_width == 0.5
+    assert p.lcurve_rule == "corner" and p.corner_range == [-0.25, 1] and "corner_width" not in vars(p)
 
 
 # --- Task 4: map_lcurve
@@ -247,8 +247,34 @@ def test_corner_ignores_axis_units():
 
 def test_corner_suite_is_symmetric_in_log_beta():
     import lcurve
-    b = lcurve.select_corner_betas(symmetric_L(), width=0.5, n=5)
+    b = lcurve.select_corner_betas(symmetric_L(), corner_range=(-0.5, 0.5), n=5)
     np.testing.assert_allclose(b, np.logspace(0.0, 1.0, 5))
+
+
+def test_corner_suite_can_be_asymmetric_and_always_contains_the_corner():
+    import lcurve
+    b = lcurve.select_corner_betas(symmetric_L(), corner_range=(-0.25, 1.0), n=5)   # corner at 10**0.5
+    expected = np.logspace(0.25, 1.5, 5)
+    expected[1] = 10 ** 0.5                       # grid point nearest the corner becomes the corner
+    np.testing.assert_allclose(b, expected)
+
+
+def test_corner_suite_starting_at_the_corner():
+    import lcurve
+    b = lcurve.select_corner_betas(symmetric_L(), corner_range=(0.0, 1.0), n=3)
+    np.testing.assert_allclose(b, np.logspace(0.5, 1.5, 3))
+
+
+def test_corner_range_must_contain_the_corner():
+    import lcurve
+    for bad in ((0.2, 1.0), (-1.0, -0.1)):
+        with pytest.raises(ValueError, match="corner_range"):
+            lcurve.select_corner_betas(symmetric_L(), corner_range=bad, n=3)
+
+
+def test_single_corner_beta_is_the_corner():
+    import lcurve
+    np.testing.assert_allclose(lcurve.select_corner_betas(symmetric_L(), (-0.25, 1.0), 1), [10 ** 0.5])
 
 
 def test_corner_at_sweep_edge_warns():
@@ -259,7 +285,7 @@ def test_corner_at_sweep_edge_warns():
     x[-1] = 30.0                                 # ... kinked at the last swept beta
     lc = lcurve.LCurve(10 ** lb, x, y, np.zeros(31), 100)
     with pytest.warns(UserWarning, match="lcurve_range"):
-        lcurve.select_corner_betas(lc, 0.5, 3)
+        lcurve.select_corner_betas(lc, (-0.5, 0.5), 3)
 
 
 @pytest.mark.filterwarnings("ignore:L-curve corner")   # 6-point sweep on the tiny mesh
@@ -269,10 +295,10 @@ def test_choose_betas_corner_rule_is_default():
     params.lcurve_range = [-1, 2]
     params.lcurve_points = 6
     params.n_betas = 3
-    params.corner_width = 0.25
+    params.corner_range = [-0.25, 0.5]
     mesh = make_tiny_mesh()
     betas, lc = lcurve.choose_betas(mesh)
-    np.testing.assert_allclose(betas, lcurve.select_corner_betas(lc, 0.25, 3))
+    np.testing.assert_allclose(betas, lcurve.select_corner_betas(lc, (-0.25, 0.5), 3))
 
 
 def test_choose_betas_rejects_unknown_rule():
