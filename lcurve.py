@@ -1,10 +1,16 @@
-"""L-curve sweep over beta and selection of the betas whose reduced chi2 lies in a window.
+"""L-curve sweep over beta and selection of the betas used for the inversion.
 
 With params.lcurve = True, choose_betas() sweeps params.lcurve_points log-spaced betas over
-10**params.lcurve_range, keeps the interval where the reduced chi2 (params.chi2_type) lies in
-params.chi2_window, and returns params.n_betas log-spaced betas inside it. Otherwise it returns
-the fixed params.betas. Pass the betas to bForStrain.Inversion(mesh, betas); with
-params.uncertainty = True, params.num posterior draws are made for each of them.
+10**params.lcurve_range and picks params.n_betas log-spaced betas by params.lcurve_rule:
+
+* 'corner' (default): around the corner of the L-curve, the point of maximum curvature of the
+  linear curve (body-force norm squared against residual norm squared) with both axes
+  normalized to [0, 1]; betas span corner / 10**corner_width ... corner * 10**corner_width.
+* 'chi2': the beta interval whose reduced chi2 (params.chi2_type) lies in params.chi2_window.
+
+With params.lcurve = False it returns the fixed params.betas. Pass the betas to
+bForStrain.Inversion(mesh, betas); with params.uncertainty = True, params.num posterior draws
+are made for each of them.
 """
 import warnings
 from dataclasses import dataclass
@@ -16,6 +22,7 @@ import bForStrain as bFS
 import params
 
 CHI2_TYPES = ("N", "dof")
+RULES = ("corner", "chi2")
 
 
 @dataclass
@@ -109,14 +116,54 @@ def select_betas(lc, window=(1, 3), chi2_type="N", n=5):
     return np.logspace(a, b, n)
 
 
+def curvature(lc):
+    """Curvature of the linear L-curve (misfit, model_norm), both axes scaled to [0, 1],
+    parametrized by ln(beta); betas sorted ascending. Returns (sorted betas, curvature)."""
+    order = np.argsort(lc.betas)
+    t = np.log(lc.betas[order])
+    x, y = lc.misfit[order], lc.model_norm[order]
+    x = (x - x.min()) / np.ptp(x)
+    y = (y - y.min()) / np.ptp(y)
+    dx, dy = np.gradient(x, t), np.gradient(y, t)
+    ddx, ddy = np.gradient(dx, t), np.gradient(dy, t)
+    return lc.betas[order], (dx * ddy - dy * ddx) / (dx ** 2 + dy ** 2) ** 1.5
+
+
+def find_corner(lc):
+    """Beta at the corner of the L-curve: maximum |curvature| of the normalized linear curve,
+    over the interior sweep points (warns if it is within two points of an end of the sweep)."""
+    betas, k = curvature(lc)
+    i = 1 + int(np.argmax(np.abs(k[1:-1])))
+    if i <= 2 or i >= len(betas) - 3:
+        warnings.warn(f"L-curve corner (beta = {betas[i]:.3g}) is at the edge of the sweep; "
+                      f"widen params.lcurve_range to bracket it.")
+    return float(betas[i])
+
+
+def select_corner_betas(lc, width=0.5, n=5):
+    """n log-spaced betas from corner / 10**width to corner * 10**width."""
+    c = np.log10(find_corner(lc))
+    if n == 1:
+        return np.array([10 ** c])
+    return np.logspace(c - width, c + width, n)
+
+
 def choose_betas(mesh):
     """(betas, lc): the fixed params.betas and None, or, with params.lcurve = True,
-    params.n_betas betas selected from an L-curve sweep and the LCurve itself."""
+    params.n_betas betas selected from an L-curve sweep (params.lcurve_rule) and the LCurve."""
     if not params.lcurve:
         return params.betas, None
+    rule = getattr(params, "lcurve_rule", "corner")
+    if rule not in RULES:
+        raise ValueError(f"params.lcurve_rule must be one of {RULES}, got {rule!r}")
     lc = sweep(mesh, np.logspace(*params.lcurve_range, params.lcurve_points))
-    betas = select_betas(lc, params.chi2_window, params.chi2_type, params.n_betas)
-    print(f"L-curve: chi2_{params.chi2_type} in {list(params.chi2_window)} for beta "
-          f"{betas[0]:.3g} to {betas[-1]:.3g}; using {len(betas)} betas: "
-          + ", ".join(f"{b:.3g}" for b in betas))
+    if rule == "corner":
+        betas = select_corner_betas(lc, params.corner_width, params.n_betas)
+        print(f"L-curve corner at beta = {find_corner(lc):.3g}; using {len(betas)} betas within "
+              f"+/- {params.corner_width} decade: " + ", ".join(f"{b:.3g}" for b in betas))
+    else:
+        betas = select_betas(lc, params.chi2_window, params.chi2_type, params.n_betas)
+        print(f"L-curve: chi2_{params.chi2_type} in {list(params.chi2_window)} for beta "
+              f"{betas[0]:.3g} to {betas[-1]:.3g}; using {len(betas)} betas: "
+              + ", ".join(f"{b:.3g}" for b in betas))
     return betas, lc

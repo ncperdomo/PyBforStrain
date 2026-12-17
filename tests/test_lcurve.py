@@ -161,6 +161,7 @@ def test_choose_betas_fixed_mode_returns_params_betas():
 def test_choose_betas_lcurve_mode_uses_params():
     import lcurve
     params.lcurve = True
+    params.lcurve_rule = "chi2"
     params.lcurve_range = [-1, 2]
     params.lcurve_points = 6
     params.chi2_type = "N"
@@ -180,6 +181,7 @@ def test_params_defaults_keep_fixed_betas():
     p = importlib.reload(params)
     assert p.lcurve is False and p.lcurve_range == [-1, 2] and p.chi2_window == [1, 3]
     assert p.chi2_type == "N" and p.lcurve_points == 30 and p.n_betas == 5
+    assert p.lcurve_rule == "corner" and p.corner_width == 0.5
 
 
 # --- Task 4: map_lcurve
@@ -219,3 +221,73 @@ def test_map_lcurve_log_option_writes_pdf(tmp_path, monkeypatch):
     for log in (False, True):
         gp.map_lcurve(lc, [10 ** 1.5], window=[1, 3], chi2_type="N", log=log, name=f"lc_{log}", show=False)
         assert (tmp_path / f"WUS_lc_{log}.pdf").read_bytes()[:4] == b"%PDF"
+
+
+# --- corner rule
+
+def symmetric_L(l0=0.5, k=4.0):
+    """Smooth synthetic L symmetric about log10(beta) = l0 (sweep -1..2 is symmetric about 0.5)."""
+    import lcurve
+    lb = np.linspace(-1, 2, 31)
+    sp = lambda u: np.log1p(np.exp(u))
+    return lcurve.LCurve(10 ** lb, 100 * sp(k * (lb - l0)), 100 * sp(-k * (lb - l0)), np.zeros(31), 100)
+
+
+def test_corner_is_max_curvature_of_normalized_linear_curve():
+    import lcurve
+    assert lcurve.find_corner(symmetric_L()) == pytest.approx(10 ** 0.5)
+
+
+def test_corner_ignores_axis_units():
+    import lcurve
+    lc = symmetric_L()
+    lc.misfit = lc.misfit * 1e4                      # rescaling an axis must not move the corner
+    assert lcurve.find_corner(lc) == pytest.approx(10 ** 0.5)
+
+
+def test_corner_suite_is_symmetric_in_log_beta():
+    import lcurve
+    b = lcurve.select_corner_betas(symmetric_L(), width=0.5, n=5)
+    np.testing.assert_allclose(b, np.logspace(0.0, 1.0, 5))
+
+
+def test_corner_at_sweep_edge_warns():
+    import lcurve
+    lb = np.linspace(-1, 2, 31)
+    x = lb + 1.0
+    y = 3.1 - x                                  # straight line ...
+    x[-1] = 30.0                                 # ... kinked at the last swept beta
+    lc = lcurve.LCurve(10 ** lb, x, y, np.zeros(31), 100)
+    with pytest.warns(UserWarning, match="lcurve_range"):
+        lcurve.select_corner_betas(lc, 0.5, 3)
+
+
+@pytest.mark.filterwarnings("ignore:L-curve corner")   # 6-point sweep on the tiny mesh
+def test_choose_betas_corner_rule_is_default():
+    import lcurve
+    params.lcurve = True
+    params.lcurve_range = [-1, 2]
+    params.lcurve_points = 6
+    params.n_betas = 3
+    params.corner_width = 0.25
+    mesh = make_tiny_mesh()
+    betas, lc = lcurve.choose_betas(mesh)
+    np.testing.assert_allclose(betas, lcurve.select_corner_betas(lc, 0.25, 3))
+
+
+def test_choose_betas_rejects_unknown_rule():
+    import lcurve
+    params.lcurve = True
+    params.lcurve_rule = "bogus"
+    params.lcurve_points = 4
+    with pytest.raises(ValueError, match="lcurve_rule"):
+        lcurve.choose_betas(make_tiny_mesh())
+
+
+def test_map_lcurve_marks_corner(tmp_path, monkeypatch):
+    gp = pytest.importorskip("gmt_plots")
+    pytest.importorskip("pygmt")
+    monkeypatch.setitem(gp.STYLE, "folder", str(tmp_path))
+    lc = symmetric_L()
+    gp.map_lcurve(lc, np.logspace(0, 1, 5), corner=10 ** 0.5, name="corner", show=False)
+    assert (tmp_path / "WUS_corner.pdf").read_bytes()[:4] == b"%PDF"

@@ -313,8 +313,12 @@ def test_map_principal_bowties_are_centred_on_the_drawn_axis(figdir, monkeypatch
     gp.map_principal(mesh, res, spacing_deg=0.1, show=False)
     az, half = drawn[0]
     sites = gp.thin_sites(mesh, 0.1)
+    mean = [gp.to_strain_units(np.mean(getattr(res, k), axis=0)[sites]) for k in ("Exx", "Exy", "Eyy")]
+    e1, e2, az_short = gp.principal_axes(*mean)
+    np.testing.assert_allclose(az, gp.dominant_axis(e1, e2, az_short))
+    # spread of the realizations around the mean shortening axis (same for the perpendicular axis)
     az_r = gp.principal_axes(res.Exx[:, sites], res.Exy[:, sites], res.Eyy[:, sites])[2]
-    np.testing.assert_allclose(half, gp.axis_spread(az_r.T, 95, center=az)[1])
+    np.testing.assert_allclose(half, gp.axis_spread(az_r.T, 95, center=az_short)[1])
 
 
 @needs_pygmt
@@ -327,3 +331,43 @@ def test_map_principal_bowties_follow_the_data_not_the_flag(figdir, monkeypatch,
     monkeypatch.setattr(params, "uncertainty", True)           # stale flag, but one row per beta
     gp.map_principal(mesh, fake_results(mesh, 2), spacing_deg=0.1, show=False)
     assert "without bowties" in capsys.readouterr().out
+
+
+# --- bowties on the dominant axis, log colour scale
+
+def test_dominant_axis_follows_largest_absolute_rate():
+    e1 = np.array([1.0, 3.0, 2.0])
+    e2 = np.array([-2.0, -1.0, -2.0])
+    az_short = np.array([10.0, 10.0, 170.0])
+    np.testing.assert_allclose(gp.dominant_axis(e1, e2, az_short), [10.0, 100.0, 170.0])
+
+
+@needs_pygmt
+def test_map_principal_bowties_on_dominant_axis(figdir, monkeypatch):
+    drawn = []
+    monkeypatch.setattr(gp, "_plot_bowties", lambda fig, ll, az, half, size, s: drawn.append((az, half)))
+    mesh = make_tiny_mesh()
+    n = mesh.tri.shape[0]
+    rng = np.random.default_rng(1)
+    Exx = 0.10 + rng.normal(0, 0.005, (20, n))        # extension along x dominates
+    Eyy = -0.02 + rng.normal(0, 0.005, (20, n))
+    Exy = rng.normal(0, 0.005, (20, n))
+    res = types.SimpleNamespace(Exx=Exx, Exy=Exy, Eyy=Eyy, dilatation=Exx + Eyy)
+    gp.map_principal(mesh, res, spacing_deg=0.1, show=False)
+    az, half = drawn[0]
+    dev = np.abs((az - 90.0 + 90.0) % 180.0 - 90.0)  # bowties point east-west (extension axis)
+    assert np.all(dev < 15)
+
+
+def test_log_series_spans_positive_values():
+    lo, hi = gp.log_series(np.array([0.0, -1.0, 1.0, 10.0, 100.0, 1000.0, np.nan]))
+    assert 0 < lo < hi and lo >= 1.0 and hi <= 1000.0
+
+
+@needs_pygmt
+def test_map_field_log_scale_writes_pdf(figdir):
+    mesh = make_tiny_mesh()
+    vals = 10 ** np.random.default_rng(0).uniform(0, 3, mesh.tri.shape[0])
+    vals[0] = 0.0                                      # non-positive values must not break the log scale
+    gp.map_field(mesh, vals, log=True, label="Maximum shear", name="logfield", show=False)
+    assert pdf_ok(figdir / "WUS_logfield.pdf")

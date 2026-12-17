@@ -35,11 +35,15 @@ Gshear = 1
 
 betas = [35,40,45]
 # Beta selection: False = use the fixed `betas` above; True = pick betas from an L-curve
-# (see lcurve.py): sweep lcurve_points log-spaced betas over 10**lcurve_range, keep the betas
-# whose reduced chi2 lies in chi2_window and invert with n_betas log-spaced betas between them
+# (see lcurve.py): sweep lcurve_points log-spaced betas over 10**lcurve_range and invert with
+# n_betas log-spaced betas chosen by lcurve_rule:
+#   'corner': around the L-curve corner (max curvature), corner/10**corner_width ... corner*10**corner_width
+#   'chi2'  : between the betas where the reduced chi2 equals chi2_window
 lcurve = False
+lcurve_rule = 'corner'
 lcurve_range = [-1, 2]      # log10(beta) sweep bounds
 lcurve_points = 30
+corner_width = 0.5          # decades of beta on each side of the corner
 chi2_window = [1, 3]
 # reduced chi2: 'N' = sum((d-Gm)/sig)^2 / N (as printed by Inversion); 'dof' = / (N - effective dof)
 chi2_type = 'N'

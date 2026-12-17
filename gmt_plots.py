@@ -112,6 +112,13 @@ def principal_axes(Exx, Exy, Eyy):
     return mean + radius, mean - radius, az_short
 
 
+def dominant_axis(e1, e2, az_short):
+    """Azimuth of the principal axis with the larger |rate|: the shortening axis az_short where
+    |e2| >= |e1|, else the extension axis (az_short + 90), in [0, 180)."""
+    e1, e2, az_short = (np.asarray(a, dtype=float) for a in (e1, e2, az_short))
+    return np.where(np.abs(e2) >= np.abs(e1), az_short, (az_short + 90.0) % 180.0)
+
+
 def axis_spread(az, q=95, center=None):
     """Axial statistics of azimuths (degrees) along the last axis: the mean axis in [0, 180)
     from doubled angles, and half-angle = q-th percentile of |deviation| (max 90) from
@@ -261,19 +268,39 @@ def _draw_field(fig, mesh, values, region, s, edges, creep, title, colorbar):
         fig.colorbar(**colorbar)
 
 
+def log_series(values, q=(2, 98)):
+    """[lo, hi] colour range (data units) from percentiles of the positive finite values."""
+    v = np.asarray(values, dtype=float)
+    v = v[np.isfinite(v) & (v > 0)]
+    if v.size == 0:
+        return [1.0, 10.0]
+    lo, hi = np.percentile(v, q)
+    return [float(lo), float(hi if hi > lo else lo * 10)]
+
+
 def map_field(mesh, values, fig=None, cmap="turbo", series=None, reverse=False, label="", unit="",
-              title=None, edges=False, creep=True, region=None, name=None, show=True, style=None):
-    """Fill each mesh triangle with its value (non-finite values left empty)."""
+              log=False, title=None, edges=False, creep=True, region=None, name=None, show=True, style=None):
+    """Fill each mesh triangle with its value (non-finite values left empty).
+    log=True: logarithmic colour scale annotated 10^n; series is then [lo, hi] in data units
+    (default log_series) and values <= 0 take the lowest colour."""
     _require_pygmt()
     s = _style(style)
     own = fig is None
     fig = pygmt.Figure() if own else fig
     region = region or region_of(mesh)
-    pygmt.makecpt(cmap=cmap, series=series or _auto_series(values), reverse=reverse, background="o")
-    frame = [f"xaf+l{label}" if label else "xaf"] + ([f"y+l{unit}"] if unit else [])
     length = 0.8 * _height_cm(region, s)
-    _draw_field(fig, mesh, values, region, s, edges, creep, title,
-                dict(frame=frame, position=f"JMR+o0.5c/0c+w{length:.2f}c+v+e"))
+    position = f"JMR+o0.5c/0c+w{length:.2f}c+v+e"
+    if log:
+        lo, hi = series or log_series(values)
+        values = np.where(np.asarray(values, dtype=float) > 0, values, lo)
+        pygmt.makecpt(cmap=cmap, series=[np.log10(lo), np.log10(hi)], reverse=reverse, background="o", log=True)
+        frame = [f"xa1pf3+l{label}" if label else "xa1pf3"] + ([f"y+l{unit}"] if unit else [])
+        colorbar = dict(frame=frame, position=position, log=True)
+    else:
+        pygmt.makecpt(cmap=cmap, series=series or _auto_series(values), reverse=reverse, background="o")
+        frame = [f"xaf+l{label}" if label else "xaf"] + ([f"y+l{unit}"] if unit else [])
+        colorbar = dict(frame=frame, position=position)
+    _draw_field(fig, mesh, values, region, s, edges, creep, title, colorbar)
     if own:
         _finish(fig, name, show)
     return fig
@@ -410,7 +437,8 @@ def map_principal(mesh, results, spacing_deg=None, fig=None, unit="nano", cross_
                   bowtie_size=0.8, q=95, bowties=None, title=None, creep=True, region=None, name=None,
                   show=True, style=None):
     """Principal strain-rate crosses (extension red, shortening blue) over the dilatation map,
-    each on a gray bowtie showing the q % spread of the shortening axis across realizations.
+    each on a gray bowtie along the dominant principal axis (larger |rate|) showing the q %
+    spread of the principal directions across realizations.
     spacing_deg defaults to about one bowtie between sites (auto_spacing). bowties defaults to
     True when results hold realizations (more rows than betas used), i.e. the inversion ran
     with params.uncertainty = True; otherwise only crosses are drawn."""
@@ -438,9 +466,10 @@ def map_principal(mesh, results, spacing_deg=None, fig=None, unit="nano", cross_
 
     with pygmt.config(**s["config"]):
         if bowties:
+            # bowtie on the dominant axis; the other axis is perpendicular, so its spread is the same
             az_r = principal_axes(results.Exx[:, sites], results.Exy[:, sites], results.Eyy[:, sites])[2]
             _, half = axis_spread(az_r.T, q, center=az)    # spread around the axis actually drawn
-            _plot_bowties(fig, ll, az, half, bowtie_size, s)
+            _plot_bowties(fig, ll, dominant_axis(e1, e2, az), half, bowtie_size, s)
         else:
             print("map_principal: results have no realizations (one row per beta; run the inversion "
                   "with params.uncertainty = True); drawing crosses without bowties.")
@@ -473,19 +502,21 @@ def _lin_region(x, y, pad=0.05, right=0.15):
     return [0.0, float(np.max(x) + right * dx), float(-pad * dy), float(np.max(y) + pad * dy)]
 
 
-def map_lcurve(lc, betas, window=None, chi2_type=None, log=False, fig=None, name=None, show=True,
-               style=None):
+def map_lcurve(lc, betas, window=None, chi2_type=None, corner=None, rule=None, log=False, fig=None,
+               name=None, show=True, style=None):
     """Two panels: a) the L-curve, body-force norm squared against residual norm squared (linear
-    axes, or log-log with log=True), and b) the reduced chi2 against beta with the chi2 window
-    shaded. Sweep points are coloured by beta; points inside the window have a black outline,
-    and the betas used for the inversion are black stars labelled with their value."""
+    axes, or log-log with log=True), and b) the reduced chi2 against beta. Sweep points are
+    coloured by beta; those within the selected beta range have a black outline, and the betas
+    used for the inversion are black stars labelled with their value. corner (a beta) is marked
+    with a red ring; the chi2 window is shaded in b) when rule (default params.lcurve_rule) is 'chi2'."""
     _require_pygmt()
     s = _style(style)
     window = sorted(params.chi2_window if window is None else window)
     chi2_type = chi2_type or params.chi2_type
+    rule = rule or getattr(params, "lcurve_rule", "corner")
     chi2 = lc.chi2(chi2_type)
-    inside = (chi2 >= window[0]) & (chi2 <= window[1])
     betas = np.asarray(betas, dtype=float)
+    inside = (lc.betas >= betas.min() * (1 - 1e-9)) & (lc.betas <= betas.max() * (1 + 1e-9))
     logb = np.log10(lc.betas)
     width = _width_cm(s)
     own = fig is None
@@ -517,11 +548,18 @@ def map_lcurve(lc, betas, window=None, chi2_type=None, log=False, fig=None, name
                 region[2:] = [0.0, float(max(np.max(y), window[1]) * 1.1)]
                 fig.basemap(region=region, projection=f"X{width}cl/8c",
                             frame=["WSne", "xa1pf3+l@~b@~", f"yaf+lReduced {chi2_label}"])
-                fig.plot(x=[region[0], region[1], region[1], region[0]],
-                         y=[window[0], window[0], window[1], window[1]], fill="gray85", close=True)
+                if rule == "chi2":
+                    fig.plot(x=[region[0], region[1], region[1], region[0]],
+                             y=[window[0], window[0], window[1], window[1]], fill="gray85", close=True)
             fig.plot(x=x, y=y, pen="0.6p,gray50")
-            fig.plot(x=x[~inside], y=y[~inside], style="c0.16c", fill=logb[~inside], cmap=True, pen="0.3p,gray30")
-            fig.plot(x=x[inside], y=y[inside], style="c0.16c", fill=logb[inside], cmap=True, pen="0.9p,black")
+            for sel, pen in ((~inside, "0.3p,gray30"), (inside, "0.9p,black")):
+                if sel.any():
+                    fig.plot(x=x[sel], y=y[sel], style="c0.16c", fill=logb[sel], cmap=True, pen=pen)
+            if corner is not None:
+                cx, cy = (lcurve_points_at(lc, [corner]) if i == 0 else
+                          ([corner], np.interp([np.log10(corner)], logb, chi2)))
+                fig.plot(x=cx, y=cy, style="c0.42c", pen="1.2p,red")
+                fig.text(x=cx, y=cy, text="corner", font="7p,red", justify="RM", offset="-0.3c/0c")
             fig.plot(x=bx, y=by, style="a0.32c", fill="black", pen="0.3p,white")
             if i == 0 and not log:           # stars crowd the flat leg: labels at 45 degrees
                 fig.text(x=bx, y=by, text=labels, font="7p,black", justify="LM", angle=45,
