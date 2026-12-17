@@ -49,17 +49,25 @@ class LCurve:
 
 
 def sweep(mesh, betas):
-    """Solve the regularized inversion (first step only, no sampling) for each beta."""
+    """Solve the regularized inversion (first step only, no sampling) for each beta.
+
+    Uses a Cholesky factorization of the normal equations A m = Gw^T d/sig (+ creep term),
+    A = bForStrain.normal_matrix: one factorization per beta gives both the solution and the
+    effective dof, tr(Gw A^-1 Gw^T) = ||R^-T Gw^T||_F^2 with A = R^T R, much faster than the
+    QR solve Inversion uses (same solution to round-off).
+    """
     s = bFS.build_system(mesh)
     betas = np.asarray(betas, dtype=float)
-    GwtGw = s.Gw.T @ s.Gw
+    rhs = s.Gw.T @ (s.d / s.sig)
+    if s.creeping:
+        rhs = rhs + params.Wcreep * s.Lcreep.T @ s.creep_rates
     misfit, model_norm, dof_eff = [], [], []
     for beta in betas:
-        GL, d0 = bFS.stacked_system(s, beta)
-        m = scipy.linalg.lstsq(GL, d0, lapack_driver='gelsy')[0]
+        R = scipy.linalg.cholesky(bFS.normal_matrix(s, beta))
+        m = scipy.linalg.cho_solve((R, False), rhs)
         misfit.append(np.sum(((s.d - s.G @ m) / s.sig) ** 2))
         model_norm.append(np.sum((s.L @ m) ** 2))
-        dof_eff.append(np.trace(scipy.linalg.solve(bFS.normal_matrix(s, beta), GwtGw, assume_a='pos')))
+        dof_eff.append(np.sum(scipy.linalg.solve_triangular(R, s.Gw.T, trans='T') ** 2))
     return LCurve(betas, np.array(misfit), np.array(model_norm), np.array(dof_eff), s.d.shape[0])
 
 
