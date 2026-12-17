@@ -291,3 +291,17 @@ def test_map_lcurve_marks_corner(tmp_path, monkeypatch):
     lc = symmetric_L()
     gp.map_lcurve(lc, np.logspace(0, 1, 5), corner=10 ** 0.5, name="corner", show=False)
     assert (tmp_path / "WUS_corner.pdf").read_bytes()[:4] == b"%PDF"
+
+
+def test_map_lcurve_chi2_panel_is_optional(tmp_path, monkeypatch):
+    gp = pytest.importorskip("gmt_plots")
+    pytest.importorskip("pygmt")
+    monkeypatch.setitem(gp.STYLE, "folder", str(tmp_path))
+    counts = []
+    real = gp.panels
+    monkeypatch.setattr(gp, "panels", lambda fig, n, style=None: counts.append(n) or real(fig, n, style))
+    lc = symmetric_L()
+    gp.map_lcurve(lc, np.logspace(0, 1, 5), corner=10 ** 0.5, name="one", show=False)
+    gp.map_lcurve(lc, np.logspace(0, 1, 5), corner=10 ** 0.5, chi2_panel=True, name="two", show=False)
+    assert counts == [2]                         # the single-panel figure has no a)/b) panels
+    assert (tmp_path / "WUS_one.pdf").exists() and (tmp_path / "WUS_two.pdf").exists()

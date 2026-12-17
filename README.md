@@ -23,7 +23,7 @@ Then the code can be executed with the data provided using ``run.ipynb``.
   * ``'corner'`` (default): betas from corner/10^w to corner*10^w, w = ``corner_width`` (default 0.5 decade), around the L-curve corner, the point of maximum curvature of the linear curve (body-force norm squared against residual norm squared) with both axes normalized to [0, 1].
   * ``'chi2'``: the interval where the reduced chi2 lies in ``chi2_window`` (default 1 to 3). ``chi2_type = 'N'`` uses sum((d - Gm)/sigma)^2 / N, as printed by the inversion; ``'dof'`` divides by N minus the effective number of parameters (trace of the hat matrix).
 
-  ``gmt_plots.map_lcurve`` plots the L-curve (linear axes, or ``log=True``) and the reduced chi2 against beta, marking the corner and the selected betas.
+  ``gmt_plots.map_lcurve`` plots the L-curve (linear axes, or ``log=True``), marking the corner and the selected betas; ``chi2_panel=True`` adds a panel with the reduced chi2 against beta.
 
 Either way, pass the betas to ``bFS.Inversion(mesh, betas)``. With ``params.uncertainty = True``, ``params.num`` samples are drawn for each beta from the posterior N(m, Cov), which is exact for this linear-Gaussian problem, and the realizations of all betas are pooled. Each beta with uncertainty keeps five covariance matrices of size (number of triangles)^2 in memory, so the number of betas, not ``num``, sets most of the memory and run time.
 

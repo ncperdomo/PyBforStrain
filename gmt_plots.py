@@ -503,10 +503,11 @@ def _lin_region(x, y, pad=0.05, right=0.15):
     return [0.0, float(np.max(x) + right * dx), float(-pad * dy), float(np.max(y) + pad * dy)]
 
 
-def map_lcurve(lc, betas, window=None, chi2_type=None, corner=None, rule=None, log=False, fig=None,
-               name=None, show=True, style=None):
-    """Two panels: a) the L-curve, body-force norm squared against residual norm squared (linear
-    axes, or log-log with log=True), and b) the reduced chi2 against beta. Sweep points are
+def map_lcurve(lc, betas, window=None, chi2_type=None, corner=None, rule=None, log=False, chi2_panel=False,
+               fig=None, name=None, show=True, style=None):
+    """The L-curve, body-force norm squared against residual norm squared (linear axes, or
+    log-log with log=True); with chi2_panel=True, a second panel b) shows the reduced chi2
+    against beta. Sweep points are
     coloured by beta; those within the selected beta range have a black outline, and the betas
     used for the inversion are black stars (labelled with their value in panel a). corner (a beta) is marked
     with a red ring; the chi2 window is shaded in b) when rule (default params.lcurve_rule) is 'chi2'."""
@@ -528,7 +529,8 @@ def map_lcurve(lc, betas, window=None, chi2_type=None, corner=None, rule=None, l
     pygmt.makecpt(cmap="turbo", series=[lo, hi if hi > lo else lo + 1])
     axis = "a1pf3" if log else "af"
 
-    for i in panels(fig, 2, style):
+    n = 2 if chi2_panel else 1
+    for i in (panels(fig, 2, style) if chi2_panel else range(1)):
         with pygmt.config(**s["config"]):
             if i == 0:
                 x, y = lc.misfit, lc.model_norm
@@ -570,7 +572,7 @@ def map_lcurve(lc, betas, window=None, chi2_type=None, corner=None, rule=None, l
                          offset="0.15c/0.2c")
             else:
                 fig.text(x=bx, y=by, text=labels, font="7p,black", justify="LM", offset="0.25c/0.15c")
-            if i == 1:
+            if i == n - 1:
                 fig.colorbar(position="JMR+o0.5c/0c+w6.4c+v", frame=["xa0.5f0.1+llog@-10@- @~b@~"])
     if own:
         _finish(fig, name, show)
