@@ -1,4 +1,4 @@
-"""Posterior sampling in Inversion: joint (body-force) draws vs the legacy per-field draws."""
+"""Posterior sampling in Inversion: joint draws of whole body-force models."""
 import numpy as np
 import pytest
 
@@ -21,11 +21,10 @@ def theory(mesh, covariance="estimator"):
     return s, C
 
 
-def run(mesh, sampling, covariance="estimator", num=4000):
+def run(mesh, covariance="estimator", num=4000):
     params.uncertainty = True
     params.twostep = False
     params.num = num
-    params.sampling = sampling
     params.covariance = covariance
     res = bFS.Inversion(mesh, [BETA])
     return res
@@ -48,28 +47,15 @@ def test_joint_sampling_keeps_cross_covariance_of_strain_components():
     mesh = make_tiny_mesh()
     s, C = theory(mesh)
     k = most_correlated_cell(s, C)
-    res = run(mesh, "joint")
+    res = run(mesh)
     dil = res.Exx[0][k] + res.Eyy[0][k]
     assert np.var(dil) == pytest.approx(dilatation_variance(s, C, k), rel=0.1)
-
-
-def test_independent_sampling_drops_cross_covariance():
-    # legacy behaviour, kept selectable: dilatation variance = var(Exx) + var(Eyy)
-    mesh = make_tiny_mesh()
-    s, C = theory(mesh)
-    k = most_correlated_cell(s, C)
-    res = run(mesh, "independent", num=2000)
-    dil = res.Exx[0][k] + res.Eyy[0][k]
-    vx = s.GExx[k] @ C @ s.GExx[k]
-    vy = s.GEyy[k] @ C @ s.GEyy[k]
-    assert np.var(dil) == pytest.approx(vx + vy, rel=0.15)
-    assert abs(vx + vy - dilatation_variance(s, C, k)) > 0.3 * (vx + vy)   # the test cell is informative
 
 
 def test_joint_sampling_matches_field_variances():
     mesh = make_tiny_mesh()
     s, C = theory(mesh)
-    res = run(mesh, "joint")
+    res = run(mesh)
     v_theory = np.einsum("ij,jk,ik->i", s.GVe, C, s.GVe)
     np.testing.assert_allclose(np.var(res.Ve[0], axis=1), v_theory, rtol=0.15)
 
@@ -77,28 +63,31 @@ def test_joint_sampling_matches_field_variances():
 def test_posterior_covariance_option():
     mesh = make_tiny_mesh()
     s, C = theory(mesh, "posterior")
-    res = run(mesh, "joint", "posterior")
+    res = run(mesh, "posterior")
     v_theory = np.einsum("ij,jk,ik->i", s.GExy, C, s.GExy)
     np.testing.assert_allclose(np.var(res.Exy[0], axis=1), v_theory, rtol=0.15)
 
 
 def test_joint_sampling_mean_is_the_best_fit():
     mesh = make_tiny_mesh()
-    res = run(mesh, "joint")
+    res = run(mesh)
     s = bFS.build_system(mesh)
     np.testing.assert_allclose(res.Ve[0].mean(axis=1), s.GVe @ res.mhats[0], atol=5 * np.sqrt(
         np.var(res.Ve[0], axis=1).max() / 4000))
 
 
-def test_unknown_sampling_options_raise():
-    mesh = make_tiny_mesh()
-    with pytest.raises(ValueError, match="sampling"):
-        run(mesh, "bogus", num=5)
+def test_unknown_covariance_raises():
     with pytest.raises(ValueError, match="covariance"):
-        run(mesh, "joint", "bogus", num=5)
+        run(make_tiny_mesh(), "bogus", num=5)
+
+
+def test_legacy_per_field_sampling_removed():
+    import inspect
+    assert "multivariate_normal" not in inspect.getsource(bFS.Inversion)
+    assert not hasattr(bFS.inversion_results(), "Cov_exx")
 
 
 def test_sampling_defaults():
     import runpy, types
     p = types.SimpleNamespace(**runpy.run_path("params.py"))   # fresh, unaffected by other tests
-    assert p.sampling == "joint" and p.covariance == "estimator"
+    assert p.covariance == "estimator" and "sampling" not in vars(p)

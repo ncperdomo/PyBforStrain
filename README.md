@@ -25,7 +25,7 @@ Then the code can be executed with the data provided using ``run.ipynb``.
 
   ``gmt_plots.map_lcurve`` plots the L-curve (linear axes, or ``log=True``), marking the corner and the selected betas; ``chi2_panel=True`` adds a panel with the reduced chi2 against beta.
 
-Either way, pass the betas to ``bFS.Inversion(mesh, betas)``. With ``params.uncertainty = True``, ``params.num`` samples are drawn for each beta from the posterior N(m, Cov), which is exact for this linear-Gaussian problem, and the realizations of all betas are pooled. Each beta with uncertainty keeps five covariance matrices of size (number of triangles)^2 in memory, so the number of betas, not ``num``, sets most of the memory and run time.
+Either way, pass the betas to ``bFS.Inversion(mesh, betas)``. With ``params.uncertainty = True``, ``params.num`` whole body-force models are drawn for each beta, m = m_hat + dm with dm ~ N(0, Cov_m), and each is mapped through all Green's functions, so the strain-rate tensor and velocities of a realization are consistent. ``params.covariance`` sets Cov_m: ``'estimator'`` (default) is A^-1 G^T G A^-1, the scatter of the damped solution due to data noise, as in the original method; ``'posterior'`` is A^-1, the Bayesian posterior covariance with the damping treated as a Gaussian prior, which is larger where the data resolve the body forces poorly. A is the normal-equation matrix. The realizations of all betas are pooled.
 
 Conceptual project structure:
 ```

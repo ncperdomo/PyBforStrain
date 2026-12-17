@@ -366,12 +366,6 @@ class inversion_results:
         self.dhats=[]
         self.chi2=[]
 
-        if params.uncertainty:
-            self.Cov_Ve = []
-            self.Cov_Vn = []
-            self.Cov_exx = []
-            self.Cov_eyy = []
-            self.Cov_exy = []
 
     def post_process(self):
         # overwrite the previous lists with new numpy arrays
@@ -481,28 +475,21 @@ def normal_matrix(s, beta):
     return A
 
 
-SAMPLING = ('joint', 'independent')
 COVARIANCES = ('estimator', 'posterior')
 
 
 def Inversion(mesh, betas=None):
     """Invert for each beta in `betas` (default params.betas).
 
-    With params.uncertainty, params.num realizations are drawn for each beta around the best fit
-    from the body-force covariance Cov_m chosen by params.covariance:
-      'estimator': A^-1 Gw^T Gw A^-1, the scatter of the damped estimate due to data noise
+    With params.uncertainty, params.num whole body-force models m_r ~ N(m_hat, Cov_m) are drawn
+    for each beta and mapped through all Green's functions, so Exx, Exy, Eyy, Ve and Vn of a
+    realization are consistent. Cov_m is chosen by params.covariance:
+      'estimator': A^-1 Gw^T Gw A^-1, the scatter of the damped estimate due to data noise (default)
       'posterior': A^-1, the Bayesian posterior covariance with the damping as a Gaussian prior
-    (A = Gw^T Gw + beta^2 L^T L + ..., the normal-equation matrix), and params.sampling:
-      'joint'      : draw body forces m_r ~ N(m_hat, Cov_m) and map each through all Green's
-                     functions, so Exx, Exy, Eyy, Ve, Vn of a realization are consistent
-      'independent': legacy; draw each field separately from its own covariance, ignoring the
-                     cross-covariances between fields (slow: one eigendecomposition per field)
+    where A = Gw^T Gw + beta^2 L^T L + ... is the normal-equation matrix.
     """
     betas = list(params.betas if betas is None else betas)
-    sampling = getattr(params, 'sampling', 'joint')
     covariance = getattr(params, 'covariance', 'estimator')
-    if sampling not in SAMPLING:
-        raise ValueError(f"params.sampling must be one of {SAMPLING}, got {sampling!r}")
     if covariance not in COVARIANCES:
         raise ValueError(f"params.covariance must be one of {COVARIANCES}, got {covariance!r}")
     results=inversion_results()
@@ -568,7 +555,6 @@ def Inversion(mesh, betas=None):
             if params.twostep:
                 Ginv += params.gamma**2 * L_iter.T @ L_iter
 
-        if params.uncertainty and sampling == 'joint':
             # body-force perturbations dM (n_params x num) with covariance Cov_m
             tic = time.time()
             rng = np.random.default_rng()
@@ -583,31 +569,6 @@ def Inversion(mesh, betas=None):
             T = time.time() - tic
             print(f"Sampled {params.num} body-force realizations in: {T:.1f} seconds")
 
-        elif params.uncertainty:
-            tic = time.time()
-            Gsharp = scipy.linalg.lstsq(Ginv,Gw.T,lapack_driver='gelsy')[0]
-            T = time.time() - tic
-            print(f"Completed uncertainty inversion in: {T:.1f} seconds")
-
-            # Error propagation for strain rates
-            if covariance == 'estimator':
-                Cov_bf = Gsharp @ Gsharp.T  # Note, data covariance is excluded because Gw is weighted
-            else:
-                Cov_bf = scipy.linalg.inv(Ginv)
-            Cov_exx = GExx @ Cov_bf @ GExx.T
-            Cov_exy = GExy @ Cov_bf @ GExy.T
-            Cov_eyy = GEyy @ Cov_bf @ GEyy.T
-
-            # Error propagation for velocities
-            Cov_Ve = GVe @ Cov_bf @ GVe.T
-            Cov_Vn = GVn @ Cov_bf @ GVn.T
-
-            results.Cov_exx.append(Cov_exx)
-            results.Cov_eyy.append(Cov_eyy)
-            results.Cov_exy.append(Cov_exy)
-            results.Cov_Ve.append(Cov_Ve)
-            results.Cov_Vn.append(Cov_Vn)
-
         # computed strain rates and velocities
         Exxs = GExx @ mhat
         Exys = GExy @ mhat
@@ -618,25 +579,13 @@ def Inversion(mesh, betas=None):
 
         chi2=sum((d/sig - dhat/sig)**2)/(d.shape[0])
 
-        # for each results vector, generate a set of n (specified as params.num) noisey data points
-        # noise generated using covariance matrices computed above
-        if params.uncertainty and sampling == 'joint':
+        # params.num realizations: each body-force perturbation mapped through every Green's function
+        if params.uncertainty:
             Exxs = Exxs[:, None] + GExx @ dM
             Exys = Exys[:, None] + GExy @ dM
             Eyys = Eyys[:, None] + GEyy @ dM
             Ves  = Ves[:, None]  + GVe @ dM
             Vns  = Vns[:, None]  + GVn @ dM
-        elif params.uncertainty:
-            print("Generating uncertainty matrices. Warning: this is very slow.")
-            J = np.zeros(Cov_exx.shape[0])  
-            # Generate Exx realizations
-            rng = np.random.default_rng()
-            Exxs = (Exxs + rng.multivariate_normal(J, Cov_exx, params.num, method='eigh')).T
-            Exys = (Exys + rng.multivariate_normal(J, Cov_exy, params.num, method='eigh')).T
-            Eyys = (Eyys + rng.multivariate_normal(J, Cov_eyy, params.num, method='eigh')).T
-            Ves  = (Ves  + rng.multivariate_normal(J, Cov_Ve,  params.num, method='eigh')).T
-            Vns  = (Vns  + rng.multivariate_normal(J, Cov_Vn,  params.num, method='eigh')).T
-
         results.mhats.append(mhat)
         results.dhats.append(dhat)
         results.chi2.append(chi2)
