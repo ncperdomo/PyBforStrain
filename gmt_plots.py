@@ -507,7 +507,7 @@ def map_lcurve(lc, betas, window=None, chi2_type=None, corner=None, rule=None, l
     """Two panels: a) the L-curve, body-force norm squared against residual norm squared (linear
     axes, or log-log with log=True), and b) the reduced chi2 against beta. Sweep points are
     coloured by beta; those within the selected beta range have a black outline, and the betas
-    used for the inversion are black stars labelled with their value. corner (a beta) is marked
+    used for the inversion are black stars (labelled with their value in panel a). corner (a beta) is marked
     with a red ring; the chi2 window is shaded in b) when rule (default params.lcurve_rule) is 'chi2'."""
     _require_pygmt()
     s = _style(style)
@@ -559,9 +559,12 @@ def map_lcurve(lc, betas, window=None, chi2_type=None, corner=None, rule=None, l
                 cx, cy = (lcurve_points_at(lc, [corner]) if i == 0 else
                           ([corner], np.interp([np.log10(corner)], logb, chi2)))
                 fig.plot(x=cx, y=cy, style="c0.42c", pen="1.2p,red")
-                fig.text(x=cx, y=cy, text="corner", font="7p,red", justify="RM", offset="-0.3c/0c")
+                fig.text(x=cx, y=cy, text="corner", font="7p,red", justify="RM" if i == 0 else "RB",
+                         offset="-0.3c/0c" if i == 0 else "-0.2c/0.2c")
             fig.plot(x=bx, y=by, style="a0.32c", fill="black", pen="0.3p,white")
-            if i == 0 and not log:           # stars crowd the flat leg: labels at 45 degrees
+            if i == 1:                       # stars are labelled in panel a only
+                pass
+            elif not log:                    # stars crowd the flat leg: labels at 45 degrees
                 fig.text(x=bx, y=by, text=labels, font="7p,black", justify="LM", angle=45,
                          offset="0.15c/0.2c")
             else:
