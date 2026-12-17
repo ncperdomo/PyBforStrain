@@ -203,3 +203,19 @@ def test_lcurve_points_at_interpolates_in_log_beta():
     x, y = gp.lcurve_points_at(lc, [10 ** 0.5])
     assert x[0] == pytest.approx(10 ** ((np.log10(100) + np.log10(200)) / 2))
     assert y[0] == pytest.approx(10 ** -0.5)
+
+
+def test_lcurve_axes_linear_by_default_log_on_request():
+    gp = pytest.importorskip("gmt_plots")
+    assert gp.lcurve_projection(11, log=False) == "X11c/8c"
+    assert gp.lcurve_projection(11, log=True) == "X11cl/8cl"
+
+
+def test_map_lcurve_log_option_writes_pdf(tmp_path, monkeypatch):
+    gp = pytest.importorskip("gmt_plots")
+    pytest.importorskip("pygmt")
+    monkeypatch.setitem(gp.STYLE, "folder", str(tmp_path))
+    lc = synthetic([0.5, 1.5, 2.5, 3.5], betas=[1, 10, 100, 1000])
+    for log in (False, True):
+        gp.map_lcurve(lc, [10 ** 1.5], window=[1, 3], chi2_type="N", log=log, name=f"lc_{log}", show=False)
+        assert (tmp_path / f"WUS_lc_{log}.pdf").read_bytes()[:4] == b"%PDF"

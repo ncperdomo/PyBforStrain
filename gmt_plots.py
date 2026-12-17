@@ -459,14 +459,26 @@ def lcurve_points_at(lc, betas):
     return (10 ** np.interp(b, lb, np.log10(lc.misfit)), 10 ** np.interp(b, lb, np.log10(lc.model_norm)))
 
 
+def lcurve_projection(width, log=False, height=8):
+    """Cartesian projection for the L-curve panel: linear, or log-log with log=True."""
+    return f"X{width}cl/{height}cl" if log else f"X{width}c/{height}c"
+
+
 def _log_region(x, y, pad=1.6):
     return [float(np.min(x) / pad), float(np.max(x) * pad), float(np.min(y) / pad), float(np.max(y) * pad)]
 
 
-def map_lcurve(lc, betas, window=None, chi2_type=None, fig=None, name=None, show=True, style=None):
-    """Two panels: a) the L-curve (residual vs body-force norm squared, log-log) and b) the
-    reduced chi2 against beta. Sweep points inside the chi2 window are orange, the window is
-    shaded in b), and the betas used for the inversion are black stars labelled with their value."""
+def _lin_region(x, y, pad=0.05, right=0.15):
+    dx, dy = np.max(x) - min(0, np.min(x)), np.max(y) - min(0, np.min(y))
+    return [0.0, float(np.max(x) + right * dx), float(-pad * dy), float(np.max(y) + pad * dy)]
+
+
+def map_lcurve(lc, betas, window=None, chi2_type=None, log=False, fig=None, name=None, show=True,
+               style=None):
+    """Two panels: a) the L-curve, body-force norm squared against residual norm squared (linear
+    axes, or log-log with log=True), and b) the reduced chi2 against beta with the chi2 window
+    shaded. Sweep points are coloured by beta; points inside the window have a black outline,
+    and the betas used for the inversion are black stars labelled with their value."""
     _require_pygmt()
     s = _style(style)
     window = sorted(params.chi2_window if window is None else window)
@@ -474,38 +486,50 @@ def map_lcurve(lc, betas, window=None, chi2_type=None, fig=None, name=None, show
     chi2 = lc.chi2(chi2_type)
     inside = (chi2 >= window[0]) & (chi2 <= window[1])
     betas = np.asarray(betas, dtype=float)
+    logb = np.log10(lc.betas)
     width = _width_cm(s)
     own = fig is None
     fig = pygmt.Figure() if own else fig
     labels = [f"@~b@~ = {b:.3g}" for b in betas]
     chi2_label = "@~c@~@+2@+/N" if chi2_type == "N" else "@~c@~@+2@+/(N - dof@-eff@-)"
+    lo, hi = float(logb.min()), float(logb.max())
+    pygmt.makecpt(cmap="turbo", series=[lo, hi if hi > lo else lo + 1])
+    axis = "a1pf3" if log else "af"
 
     for i in panels(fig, 2, style):
         with pygmt.config(**s["config"]):
             if i == 0:
                 x, y = lc.misfit, lc.model_norm
                 bx, by = lcurve_points_at(lc, betas)
-                region = _log_region(x, y)
-                region[1] *= 2.5                 # room for the beta labels right of the stars
-                fig.basemap(region=region, projection=f"X{width}cl/8cl",
-                            frame=["WSne", "xa1pf3+lResidual norm squared ||(d - Gm)/@~s@~||@+2@+",
-                                   "ya1pf3+lBody-force norm squared ||m||@+2@+"])
+                if log:
+                    region = _log_region(x, y)
+                    region[1] *= 2.5             # room for the beta labels right of the stars
+                else:
+                    region = _lin_region(x, y)
+                fig.basemap(region=region, projection=lcurve_projection(width, log),
+                            frame=["WSne", f"x{axis}+lResidual norm squared ||(d - Gm)/@~s@~||@+2@+",
+                                   f"y{axis}+lBody-force norm squared ||m||@+2@+"])
             else:
                 x, y = lc.betas, chi2
                 bx = betas
-                by = np.interp(np.log10(betas), np.log10(lc.betas), chi2)
+                by = np.interp(np.log10(betas), logb, chi2)
                 region = _log_region(x, [1.0], pad=1.6)
                 region[2:] = [0.0, float(max(np.max(y), window[1]) * 1.1)]
                 fig.basemap(region=region, projection=f"X{width}cl/8c",
                             frame=["WSne", "xa1pf3+l@~b@~", f"yaf+lReduced {chi2_label}"])
                 fig.plot(x=[region[0], region[1], region[1], region[0]],
                          y=[window[0], window[0], window[1], window[1]], fill="gray85", close=True)
-            fig.plot(x=x, y=y, pen="0.8p,gray40")
-            fig.plot(x=x, y=y, style="c0.14c", fill="white", pen="0.4p,gray30")
-            if inside.any():
-                fig.plot(x=x[inside], y=y[inside], style="c0.14c", fill="orange", pen="0.4p,gray30")
-            fig.plot(x=bx, y=by, style="a0.3c", fill="black", pen="0.3p,white")
-            fig.text(x=bx, y=by, text=labels, font="7p,black", justify="LM", offset="0.25c/0.15c")
+            fig.plot(x=x, y=y, pen="0.6p,gray50")
+            fig.plot(x=x[~inside], y=y[~inside], style="c0.16c", fill=logb[~inside], cmap=True, pen="0.3p,gray30")
+            fig.plot(x=x[inside], y=y[inside], style="c0.16c", fill=logb[inside], cmap=True, pen="0.9p,black")
+            fig.plot(x=bx, y=by, style="a0.32c", fill="black", pen="0.3p,white")
+            if i == 0 and not log:           # stars crowd the flat leg: labels at 45 degrees
+                fig.text(x=bx, y=by, text=labels, font="7p,black", justify="LM", angle=45,
+                         offset="0.15c/0.2c")
+            else:
+                fig.text(x=bx, y=by, text=labels, font="7p,black", justify="LM", offset="0.25c/0.15c")
+            if i == 1:
+                fig.colorbar(position="JMR+o0.5c/0c+w6.4c+v", frame=["xa0.5f0.1+llog@-10@- @~b@~"])
     if own:
         _finish(fig, name, show)
     return fig
