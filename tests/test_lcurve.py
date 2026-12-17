@@ -98,3 +98,85 @@ def test_sweep_model_norm_excludes_creep_parameters():
     m = bFS.Inversion(mesh, [1.0]).mhats[0]
     nbf = mesh.nodes.shape[0] * 2
     assert lc.model_norm[0] == pytest.approx(np.sum(m[:nbf] ** 2))
+
+
+# --- Task 3: select_betas, choose_betas, params flags
+
+def synthetic(chi2, dof=None, betas=None):
+    """LCurve whose chi2_N equals `chi2` (N = 100); dof_eff optional."""
+    import lcurve
+    chi2 = np.asarray(chi2, dtype=float)
+    betas = np.logspace(-1, 2, chi2.size) if betas is None else np.asarray(betas, dtype=float)
+    dof = np.zeros_like(chi2) if dof is None else np.asarray(dof, dtype=float)
+    return lcurve.LCurve(betas, chi2 * 100, 1 / betas, dof, 100)
+
+
+def test_select_interpolates_window_bounds_in_log_beta():
+    import lcurve
+    lc = synthetic([0.5, 1.5, 2.5, 3.5], betas=[1, 10, 100, 1000])
+    b = lcurve.select_betas(lc, [1, 3], "N", 4)
+    # chi2 = 1 halfway between 1 and 10 (log), chi2 = 3 halfway between 100 and 1000
+    np.testing.assert_allclose(b, np.logspace(0.5, 2.5, 4))
+
+
+def test_select_single_beta_is_geometric_midpoint():
+    import lcurve
+    lc = synthetic([0.5, 1.5, 2.5, 3.5], betas=[1, 10, 100, 1000])
+    np.testing.assert_allclose(lcurve.select_betas(lc, [1, 3], "N", 1), [10 ** 1.5])
+
+
+def test_select_uses_requested_chi2_type():
+    import lcurve
+    # chi2_dof = chi2_N * 100 / (100 - 50) = 2 * chi2_N
+    lc = synthetic([0.25, 0.75, 1.25, 1.75], dof=[50] * 4, betas=[1, 10, 100, 1000])
+    np.testing.assert_allclose(lcurve.select_betas(lc, [1, 3], "dof", 2), [10 ** 0.5, 10 ** 2.5])
+    with pytest.raises(ValueError, match="chi2_type"):
+        lcurve.select_betas(lc, [1, 3], "bogus", 2)
+
+
+def test_select_clips_to_sweep_with_warning():
+    import lcurve
+    lc = synthetic([1.5, 2.0, 2.5], betas=[1, 10, 100])     # window [1, 3] wider than the sweep
+    with pytest.warns(UserWarning, match="lcurve_range"):
+        b = lcurve.select_betas(lc, [1, 3], "N", 3)
+    np.testing.assert_allclose(b, [1, 10, 100])
+
+
+def test_select_errors_when_window_outside_sweep():
+    import lcurve
+    with pytest.raises(ValueError, match="smaller betas"):
+        lcurve.select_betas(synthetic([4, 5, 6]), [1, 3], "N", 3)
+    with pytest.raises(ValueError, match="larger betas"):
+        lcurve.select_betas(synthetic([0.1, 0.2, 0.3]), [1, 3], "N", 3)
+
+
+def test_choose_betas_fixed_mode_returns_params_betas():
+    import lcurve
+    params.lcurve = False
+    params.betas = [35, 40]
+    betas, lc = lcurve.choose_betas(make_tiny_mesh())
+    assert betas == [35, 40] and lc is None
+
+
+def test_choose_betas_lcurve_mode_uses_params():
+    import lcurve
+    params.lcurve = True
+    params.lcurve_range = [-1, 2]
+    params.lcurve_points = 6
+    params.chi2_type = "N"
+    params.n_betas = 3
+    mesh = make_tiny_mesh()
+    lc0 = lcurve.sweep(mesh, np.logspace(-1, 2, 6))
+    lo, hi = np.interp([0.2, 0.9], [0, 1], [lc0.chi2_N.min(), lc0.chi2_N.max()])
+    params.chi2_window = [lo, hi]
+    betas, lc = lcurve.choose_betas(mesh)
+    np.testing.assert_allclose(lc.betas, np.logspace(-1, 2, 6))
+    np.testing.assert_allclose(betas, lcurve.select_betas(lc0, [lo, hi], "N", 3))
+    assert len(betas) == 3
+
+
+def test_params_defaults_keep_fixed_betas():
+    import importlib
+    p = importlib.reload(params)
+    assert p.lcurve is False and p.lcurve_range == [-1, 2] and p.chi2_window == [1, 3]
+    assert p.chi2_type == "N" and p.lcurve_points == 30 and p.n_betas == 5

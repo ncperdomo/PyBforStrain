@@ -34,9 +34,19 @@ nu = 0.25
 Gshear = 1
 
 betas = [35,40,45]
+# Beta selection: False = use the fixed `betas` above; True = pick betas from an L-curve
+# (see lcurve.py): sweep lcurve_points log-spaced betas over 10**lcurve_range, keep the betas
+# whose reduced chi2 lies in chi2_window and invert with n_betas log-spaced betas between them
+lcurve = False
+lcurve_range = [-1, 2]      # log10(beta) sweep bounds
+lcurve_points = 30
+chi2_window = [1, 3]
+# reduced chi2: 'N' = sum((d-Gm)/sig)^2 / N (as printed by Inversion); 'dof' = / (N - effective dof)
+chi2_type = 'N'
+n_betas = 5
 # Compute uncertainties? 
 uncertainty = False
-# number of realizations of strain rate for each beta value
+# number of posterior realizations of strain rate for each beta value (fixed or L-curve)
 num = 50
 # relative weight on fitting creep rate data (creeping faults)
 Wcreep = 1

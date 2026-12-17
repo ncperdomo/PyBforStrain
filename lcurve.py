@@ -61,3 +61,54 @@ def sweep(mesh, betas):
         model_norm.append(np.sum((s.L @ m) ** 2))
         dof_eff.append(np.trace(scipy.linalg.solve(bFS.normal_matrix(s, beta), GwtGw, assume_a='pos')))
     return LCurve(betas, np.array(misfit), np.array(model_norm), np.array(dof_eff), s.d.shape[0])
+
+
+def _log_beta_at(logb, c, target):
+    """log10(beta) where the (non-decreasing) chi2 curve c first reaches target, clipped to the sweep."""
+    if target <= c[0]:
+        return logb[0]
+    if target >= c[-1]:
+        return logb[-1]
+    i = int(np.argmax(c > target))
+    return np.interp(target, c[i - 1:i + 1], logb[i - 1:i + 1])
+
+
+def select_betas(lc, window=(1, 3), chi2_type="N", n=5):
+    """n log-spaced betas spanning the beta interval whose reduced chi2 lies in window.
+
+    chi2 grows with beta; the interval bounds are interpolated linearly in log10(beta).
+    A window that extends past the sweep is clipped to it (with a warning); a window
+    entirely outside the sweep raises ValueError.
+    """
+    c = lc.chi2(chi2_type)
+    order = np.argsort(lc.betas)
+    logb = np.log10(lc.betas[order])
+    c = np.maximum.accumulate(c[order])          # guard against round-off wiggles
+    lo, hi = sorted(window)
+    if c[0] > hi:
+        raise ValueError(f"chi2 > {hi} for every beta in the sweep: lower params.lcurve_range "
+                         f"to try smaller betas (smallest swept beta = {10 ** logb[0]:.3g}, chi2 = {c[0]:.3g})")
+    if c[-1] < lo:
+        raise ValueError(f"chi2 < {lo} for every beta in the sweep: raise params.lcurve_range "
+                         f"to try larger betas (largest swept beta = {10 ** logb[-1]:.3g}, chi2 = {c[-1]:.3g})")
+    if c[0] > lo or c[-1] < hi:
+        warnings.warn(f"chi2 window [{lo}, {hi}] extends past the swept range "
+                      f"(chi2 {c[0]:.3g} to {c[-1]:.3g}); betas clipped to it. "
+                      f"Widen params.lcurve_range to cover the whole window.")
+    a, b = _log_beta_at(logb, c, lo), _log_beta_at(logb, c, hi)
+    if n == 1:
+        return np.array([10 ** ((a + b) / 2)])
+    return np.logspace(a, b, n)
+
+
+def choose_betas(mesh):
+    """(betas, lc): the fixed params.betas and None, or, with params.lcurve = True,
+    params.n_betas betas selected from an L-curve sweep and the LCurve itself."""
+    if not params.lcurve:
+        return params.betas, None
+    lc = sweep(mesh, np.logspace(*params.lcurve_range, params.lcurve_points))
+    betas = select_betas(lc, params.chi2_window, params.chi2_type, params.n_betas)
+    print(f"L-curve: chi2_{params.chi2_type} in {list(params.chi2_window)} for beta "
+          f"{betas[0]:.3g} to {betas[-1]:.3g}; using {len(betas)} betas: "
+          + ", ".join(f"{b:.3g}" for b in betas))
+    return betas, lc
