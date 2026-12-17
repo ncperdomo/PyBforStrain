@@ -180,3 +180,26 @@ def test_params_defaults_keep_fixed_betas():
     p = importlib.reload(params)
     assert p.lcurve is False and p.lcurve_range == [-1, 2] and p.chi2_window == [1, 3]
     assert p.chi2_type == "N" and p.lcurve_points == 30 and p.n_betas == 5
+
+
+# --- Task 4: map_lcurve
+
+def test_map_lcurve_writes_pdf(tmp_path, monkeypatch):
+    gp = pytest.importorskip("gmt_plots")
+    pytest.importorskip("pygmt")
+    import lcurve
+    monkeypatch.setitem(gp.STYLE, "folder", str(tmp_path))
+    lc = lcurve.sweep(make_tiny_mesh(), np.logspace(-1, 2, 8))
+    window = np.interp([0.2, 0.8], [0, 1], [lc.chi2_N.min(), lc.chi2_N.max()])
+    betas = lcurve.select_betas(lc, window, "N", 3)
+    gp.map_lcurve(lc, betas, window=window, chi2_type="N", name="lcurve", show=False)
+    pdf = tmp_path / "WUS_lcurve.pdf"
+    assert pdf.exists() and pdf.read_bytes()[:4] == b"%PDF"
+
+
+def test_lcurve_points_at_interpolates_in_log_beta():
+    gp = pytest.importorskip("gmt_plots")
+    lc = synthetic([1, 2, 3], betas=[1, 10, 100])          # misfit 100..300, model_norm 1/beta
+    x, y = gp.lcurve_points_at(lc, [10 ** 0.5])
+    assert x[0] == pytest.approx(10 ** ((np.log10(100) + np.log10(200)) / 2))
+    assert y[0] == pytest.approx(10 ** -0.5)

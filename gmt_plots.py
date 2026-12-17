@@ -449,3 +449,61 @@ def map_principal(mesh, results, spacing_deg=None, fig=None, unit="nano", cross_
     if own:
         _finish(fig, name, show)
     return fig
+
+
+# ----------------------------------------------------------------------------- L-curve
+
+def lcurve_points_at(lc, betas):
+    """(misfit, model_norm) of the L-curve at betas, interpolated in log-log-beta."""
+    lb, b = np.log10(lc.betas), np.log10(np.asarray(betas, dtype=float))
+    return (10 ** np.interp(b, lb, np.log10(lc.misfit)), 10 ** np.interp(b, lb, np.log10(lc.model_norm)))
+
+
+def _log_region(x, y, pad=1.6):
+    return [float(np.min(x) / pad), float(np.max(x) * pad), float(np.min(y) / pad), float(np.max(y) * pad)]
+
+
+def map_lcurve(lc, betas, window=None, chi2_type=None, fig=None, name=None, show=True, style=None):
+    """Two panels: a) the L-curve (residual vs body-force norm squared, log-log) and b) the
+    reduced chi2 against beta. Sweep points inside the chi2 window are orange, the window is
+    shaded in b), and the betas used for the inversion are black stars labelled with their value."""
+    _require_pygmt()
+    s = _style(style)
+    window = sorted(params.chi2_window if window is None else window)
+    chi2_type = chi2_type or params.chi2_type
+    chi2 = lc.chi2(chi2_type)
+    inside = (chi2 >= window[0]) & (chi2 <= window[1])
+    betas = np.asarray(betas, dtype=float)
+    width = _width_cm(s)
+    own = fig is None
+    fig = pygmt.Figure() if own else fig
+    labels = [f"@~b@~ = {b:.3g}" for b in betas]
+    chi2_label = "@~c@~@+2@+/N" if chi2_type == "N" else "@~c@~@+2@+/(N - dof@-eff@-)"
+
+    for i in panels(fig, 2, style):
+        with pygmt.config(**s["config"]):
+            if i == 0:
+                x, y = lc.misfit, lc.model_norm
+                bx, by = lcurve_points_at(lc, betas)
+                fig.basemap(region=_log_region(x, y), projection=f"X{width}cl/8cl",
+                            frame=["WSne", "xa1pf3+lResidual norm squared ||(d - Gm)/@~s@~||@+2@+",
+                                   "ya1pf3+lBody-force norm squared ||m||@+2@+"])
+            else:
+                x, y = lc.betas, chi2
+                bx = betas
+                by = np.interp(np.log10(betas), np.log10(lc.betas), chi2)
+                region = _log_region(x, [1.0], pad=1.6)
+                region[2:] = [0.0, float(max(np.max(y), window[1]) * 1.1)]
+                fig.basemap(region=region, projection=f"X{width}cl/8c",
+                            frame=["WSne", "xa1pf3+l@~b@~", f"yaf+lReduced {chi2_label}"])
+                fig.plot(x=[region[0], region[1], region[1], region[0]],
+                         y=[window[0], window[0], window[1], window[1]], fill="gray85", close=True)
+            fig.plot(x=x, y=y, pen="0.8p,gray40")
+            fig.plot(x=x, y=y, style="c0.14c", fill="white", pen="0.4p,gray30")
+            if inside.any():
+                fig.plot(x=x[inside], y=y[inside], style="c0.14c", fill="orange", pen="0.4p,gray30")
+            fig.plot(x=bx, y=by, style="a0.3c", fill="black", pen="0.3p,white")
+            fig.text(x=bx, y=by, text=labels, font="7p,black", justify="LM", offset="0.25c/0.15c")
+    if own:
+        _finish(fig, name, show)
+    return fig
