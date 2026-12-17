@@ -376,3 +376,19 @@ def test_map_field_log_scale_writes_pdf(figdir):
 def test_log_series_rounds_out_to_whole_decades():
     lo, hi = gp.log_series(10 ** np.linspace(1.3, 2.6, 200))
     assert (lo, hi) == (10.0, 1000.0)
+
+
+# --- user-set colour range for the dilatation background of map_principal
+
+@needs_pygmt
+def test_map_principal_dil_limit_sets_background_range(figdir, monkeypatch):
+    seen = []
+    real = gp.map_field
+    monkeypatch.setattr(gp, "map_field", lambda *a, **k: seen.append(k["series"]) or real(*a, **k))
+    mesh = make_tiny_mesh()
+    res = fake_results(mesh, 20)
+    gp.map_principal(mesh, res, spacing_deg=0.1, dil_limit=7.0, show=False)
+    gp.map_principal(mesh, res, spacing_deg=0.1, show=False)
+    dil = gp.to_strain_units(np.mean(res.dilatation, axis=0))
+    assert seen[0] == [-7.0, 7.0]
+    assert seen[1] == [pytest.approx(-np.nanpercentile(np.abs(dil), 98)), pytest.approx(np.nanpercentile(np.abs(dil), 98))]

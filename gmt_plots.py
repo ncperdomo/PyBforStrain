@@ -425,14 +425,16 @@ def auto_spacing(region, s, bowtie_size):
 
 
 def map_principal(mesh, results, spacing_deg=None, fig=None, unit="nano", cross_scale=None, ref=None,
-                  bowtie_size=0.8, q=95, bowties=None, title=None, creep=True, region=None, name=None,
-                  show=True, style=None):
+                  bowtie_size=0.8, q=95, bowties=None, dil_limit=None, title=None, creep=True, region=None,
+                  name=None, show=True, style=None):
     """Principal strain-rate crosses (extension red, shortening blue) over the dilatation map,
     each on a gray bowtie along the dominant principal axis (larger |rate|) showing the q %
     spread of the principal directions across realizations.
     spacing_deg defaults to about one bowtie between sites (auto_spacing). bowties defaults to
     True when results hold realizations (more rows than betas used), i.e. the inversion ran
-    with params.uncertainty = True; otherwise only crosses are drawn."""
+    with params.uncertainty = True; otherwise only crosses are drawn.
+    dil_limit sets the dilatation colour range to [-dil_limit, dil_limit] (strain units of unit);
+    default the 98th percentile of |mean dilatation|."""
     _require_pygmt()
     s = _style(style)
     own = fig is None
@@ -443,7 +445,7 @@ def map_principal(mesh, results, spacing_deg=None, fig=None, unit="nano", cross_
         bowties = np.shape(results.Exx)[0] > len(getattr(results, "betas", params.betas))
 
     dil = to_strain_units(np.mean(results.dilatation, axis=0), unit)
-    lim = float(np.nanpercentile(np.abs(dil), 98)) or 1.0
+    lim = dil_limit or float(np.nanpercentile(np.abs(dil), 98)) or 1.0
     map_field(mesh, dil, fig=fig, cmap="polar", series=[-lim, lim], label="Dilatation rate",
               unit=strain_label(unit), title=title, creep=creep, region=region, style=style)
 
