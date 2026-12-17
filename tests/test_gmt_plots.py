@@ -371,3 +371,8 @@ def test_map_field_log_scale_writes_pdf(figdir):
     vals[0] = 0.0                                      # non-positive values must not break the log scale
     gp.map_field(mesh, vals, log=True, label="Maximum shear", name="logfield", show=False)
     assert pdf_ok(figdir / "WUS_logfield.pdf")
+
+
+def test_log_series_rounds_out_to_whole_decades():
+    lo, hi = gp.log_series(10 ** np.linspace(1.3, 2.6, 200))
+    assert (lo, hi) == (10.0, 1000.0)

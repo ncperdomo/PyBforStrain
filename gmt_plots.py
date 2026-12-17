@@ -269,13 +269,14 @@ def _draw_field(fig, mesh, values, region, s, edges, creep, title, colorbar):
 
 
 def log_series(values, q=(2, 98)):
-    """[lo, hi] colour range (data units) from percentiles of the positive finite values."""
+    """[lo, hi] colour range (data units): percentiles q of the positive finite values,
+    rounded out to whole decades so the colorbar is annotated 10^a ... 10^b."""
     v = np.asarray(values, dtype=float)
     v = v[np.isfinite(v) & (v > 0)]
     if v.size == 0:
         return [1.0, 10.0]
-    lo, hi = np.percentile(v, q)
-    return [float(lo), float(hi if hi > lo else lo * 10)]
+    lo, hi = np.floor(np.log10(np.percentile(v, q[0]))), np.ceil(np.log10(np.percentile(v, q[1])))
+    return [float(10 ** lo), float(10 ** max(hi, lo + 1))]
 
 
 def map_field(mesh, values, fig=None, cmap="turbo", series=None, reverse=False, label="", unit="",
