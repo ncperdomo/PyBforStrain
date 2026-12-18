@@ -144,16 +144,20 @@ def find_corner(lc):
 
 def select_corner_betas(lc, corner_range=(-0.25, 1.0), n=5):
     """n log-spaced betas from corner * 10**lo to corner * 10**hi, (lo, hi) = corner_range in
-    decades with lo <= 0 <= hi; the grid point nearest the corner is replaced by the corner, so
-    the corner model is always included. Positive hi favours smoother (larger-beta) models."""
+    decades with lo <= hi. If the range contains the corner (lo <= 0 <= hi), the grid point nearest
+    the corner is replaced by the corner, so the corner model is included; a range with lo > 0
+    lies entirely on the smooth (larger-beta) side and leaves the corner out. n = 1 gives the
+    corner if the range contains it, otherwise the middle of the range."""
     lo, hi = (float(v) for v in corner_range)
-    if not lo <= 0.0 <= hi:
-        raise ValueError(f"corner_range must satisfy lo <= 0 <= hi so it contains the corner, got {list(corner_range)}")
+    if lo > hi:
+        raise ValueError(f"corner_range must satisfy lo <= hi, got {list(corner_range)}")
     c = np.log10(find_corner(lc))
+    contains = lo <= 0.0 <= hi
     if n == 1:
-        return np.array([10 ** c])
+        return np.array([10 ** (c if contains else c + (lo + hi) / 2)])
     grid = np.linspace(c + lo, c + hi, n)
-    grid[np.argmin(np.abs(grid - c))] = c
+    if contains:
+        grid[np.argmin(np.abs(grid - c))] = c
     return 10 ** grid
 
 

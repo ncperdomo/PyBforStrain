@@ -265,11 +265,21 @@ def test_corner_suite_starting_at_the_corner():
     np.testing.assert_allclose(b, np.logspace(0.5, 1.5, 3))
 
 
-def test_corner_range_must_contain_the_corner():
+def test_corner_range_may_lie_entirely_on_the_smooth_side():
     import lcurve
-    for bad in ((0.2, 1.0), (-1.0, -0.1)):
-        with pytest.raises(ValueError, match="corner_range"):
-            lcurve.select_corner_betas(symmetric_L(), corner_range=bad, n=3)
+    b = lcurve.select_corner_betas(symmetric_L(), corner_range=(0.5, 1.5), n=5)   # corner at 10**0.5
+    np.testing.assert_allclose(b, np.logspace(1.0, 2.0, 5))                       # corner not included
+
+
+def test_single_beta_outside_the_corner_is_the_range_midpoint():
+    import lcurve
+    np.testing.assert_allclose(lcurve.select_corner_betas(symmetric_L(), (0.5, 1.5), 1), [10 ** 1.5])
+
+
+def test_corner_range_must_be_ordered():
+    import lcurve
+    with pytest.raises(ValueError, match="corner_range"):
+        lcurve.select_corner_betas(symmetric_L(), corner_range=(1.0, 0.2), n=3)
 
 
 def test_single_corner_beta_is_the_corner():

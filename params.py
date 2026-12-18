@@ -43,7 +43,7 @@ lcurve = False
 lcurve_rule = 'corner'
 lcurve_range = [-1, 2]      # log10(beta) sweep bounds
 lcurve_points = 30
-corner_range = [-0.25, 1]   # decades of beta below/above the corner (lo <= 0 <= hi); corner always included
+corner_range = [-0.25, 1]   # decades of beta below/above the corner (lo <= hi); corner included when lo <= 0 <= hi
 chi2_window = [1, 3]
 # reduced chi2: 'N' = sum((d-Gm)/sig)^2 / N (as printed by Inversion); 'dof' = / (N - effective dof)
 chi2_type = 'N'
