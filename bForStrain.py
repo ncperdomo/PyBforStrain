@@ -391,8 +391,8 @@ class inversion_results:
             Exy_r = Exy_r.transpose(1, 2, 0).reshape(n, -1).T
             Eyy_r = Eyy_r.transpose(1, 2, 0).reshape(n, -1).T
 
-        # Exy is the tensor shear strain, so max shear = sqrt(((Exx-Eyy)/2)^2 + Exy^2)
-        self.max_shear = np.sqrt(((Exx_r-Eyy_r)/2)**2+Exy_r**2)
+        # per realization; for a map of the best estimate use tools.max_shear of the mean tensor
+        self.max_shear = tools.max_shear(Exx_r, Exy_r, Eyy_r)
         self.dilatation = Exx_r + Eyy_r
 
         

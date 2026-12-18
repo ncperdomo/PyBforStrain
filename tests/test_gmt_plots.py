@@ -392,3 +392,18 @@ def test_map_principal_dil_limit_sets_background_range(figdir, monkeypatch):
     dil = gp.to_strain_units(np.mean(res.dilatation, axis=0))
     assert seen[0] == [-7.0, 7.0]
     assert seen[1] == [pytest.approx(-np.nanpercentile(np.abs(dil), 98)), pytest.approx(np.nanpercentile(np.abs(dil), 98))]
+
+
+# --- max shear helper; notebooks take it from the mean tensor (as plot_inversion_results.m)
+
+def test_max_shear_pure_and_simple_shear():
+    np.testing.assert_allclose(tools.max_shear(1.0, 0.0, -1.0), 1.0)
+    np.testing.assert_allclose(tools.max_shear(0.0, 2.0, 0.0), 2.0)
+
+
+def test_max_shear_of_mean_tensor_cancels_noise():
+    # two realizations with opposite noise around a zero tensor: the mean tensor has no shear,
+    # the mean of the per-realization magnitudes does
+    Exx, Exy, Eyy = np.array([[1.0], [-1.0]]), np.array([[0.5], [-0.5]]), np.zeros((2, 1))
+    assert tools.max_shear(Exx.mean(0), Exy.mean(0), Eyy.mean(0))[0] == 0.0
+    assert tools.max_shear(Exx, Exy, Eyy).mean(0)[0] > 0.5

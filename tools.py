@@ -584,6 +584,13 @@ def make_triangular_patch_stuff(tri, p):
     return patch_stuff
 
 
+def max_shear(Exx, Exy, Eyy):
+    """Maximum shear strain rate sqrt(((Exx - Eyy)/2)^2 + Exy^2), Exy the tensor shear strain.
+    Vectorized. For a map of the best estimate pass the mean tensor (component means over
+    realizations): the mean of per-realization magnitudes is biased upward by noise."""
+    return np.sqrt(((np.asarray(Exx) - np.asarray(Eyy)) / 2) ** 2 + np.asarray(Exy) ** 2)
+
+
 def principal_axes(Exx, Exy, Eyy):
     """Principal strain rates e1 >= e2 (extension positive) and the azimuth of the e2
     (shortening) axis in degrees clockwise from north, in [0, 180); x is east, y is north.
