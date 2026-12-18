@@ -31,9 +31,10 @@ STYLE = {
     "seam_pen": None,                 # no outline (GMT ignores +z pen colours with per-segment -Z)
     "creep_pen": "0.6p,black",
     "mask_off": "lightgray",
-    "data_vec": {"style": "v0.1c+e+n0.3/0.2", "fill": "gray25", "pen": "gray25"},
-    "model_vec": {"style": "v0.1c+e+n0.3/0.2", "fill": "red", "pen": "red"},
-    "resid_vec": {"style": "v0.1c+e+n0.3/0.2", "fill": "black", "pen": "black"},
+    "data_vec": {"style": "v0.15c+e+n0.3/0.2", "fill": "blue", "pen": "1p,blue"},     # under the model
+    "model_vec": {"style": "v0.15c+e+n0.3/0.2", "fill": "red", "pen": "0.6p,red"},
+    "resid_vec": {"style": "v0.15c+e+n0.3/0.2", "fill": "black", "pen": "0.7p,black"},
+    "resid_index_vec": {"style": "v0.15c+e+n0.3/0.2", "pen": "0.7p+c"},    # colour from the cpt
     "ref_vec": {"style": "v0.2c+e+n0.3/0.2", "fill": "black", "pen": "0.5p,black"},
     "ref_font": "7p,black",
     "topo_grid": "@earth_relief_01m",
@@ -321,14 +322,22 @@ def _vectors(lonlat, Ve, Vn, scale):
                             np.degrees(np.arctan2(Vn, Ve)), np.hypot(Ve, Vn) * scale))
 
 
-def velocity_scale(mesh, length_cm=1.0):
-    """cm per mm/yr such that the 95th-percentile observed speed is length_cm long."""
-    return length_cm / np.nanpercentile(mesh.vel_centroids.mag()[mesh.ind], 95)
+def velocity_scale(mesh, length_cm=0.6):
+    """cm per mm/yr such that the median observed speed is length_cm long."""
+    return length_cm / np.nanmedian(mesh.vel_centroids.mag()[mesh.ind])
 
 
 def _velocity_defaults(mesh, scale, ref):
-    p95 = np.nanpercentile(mesh.vel_centroids.mag()[mesh.ind], 95)
-    return scale or velocity_scale(mesh), ref or _nice(p95)
+    """(scale, ref) for velocities: median speed 0.6 cm long, reference the nice value below it."""
+    return scale or velocity_scale(mesh), ref or _nice(np.nanmedian(mesh.vel_centroids.mag()[mesh.ind]))
+
+
+def _residual_defaults(mesh, Ve, Vn, scale, ref, length_cm=0.6):
+    """(scale, ref) for residuals, independent of the velocity scale: the 95th-percentile
+    residual is length_cm long, reference the nice value below it."""
+    r = np.hypot(mesh.vel_centroids.Ve - np.asarray(Ve), mesh.vel_centroids.Vn - np.asarray(Vn))[mesh.ind]
+    p95 = np.nanpercentile(r, 95)
+    return scale or length_cm / p95, ref or _nice(p95)
 
 
 def _velocity_base(fig, region, s, title, topography):
@@ -340,33 +349,58 @@ def _velocity_base(fig, region, s, title, topography):
     fig.coast(water=s["water"], **s["coast"])
 
 
-def _reference_arrows(fig, region, scale, ref, s):
-    """East and north reference arrows of `ref` mm/yr with a label, on a white box (top right)."""
+def _reference_arrows(fig, region, scale, ref, s, legend=()):
+    """East and north reference arrows of `ref` mm/yr with a label, on a white box (top right).
+    legend: (label, vector-style key) rows drawn above the arrows, one short arrow each."""
     length = ref * scale
-    h = length + 1.0
-    lon, lat, dx, dy = _key_box(fig, region, s, max(length + 0.8, 2.2), h)
+    row, arrow = 0.4, 0.6                       # cm per legend row, legend arrow length
+    h = length + 1.0 + row * len(legend)
+    width = max(length + 0.8, 2.2, *(arrow + 0.5 + 0.13 * len(label) for label, _ in legend))
+    lon, lat, dx, dy = _key_box(fig, region, s, width, h)
+    for i, (label, key) in enumerate(legend):
+        y = lat + (h / 2 - 0.3 - i * row) * dy
+        x = lon - (width / 2 - 0.2) * dx
+        fig.plot(data=[[x, y, 0.0, arrow]], **s[key])
+        fig.text(x=x + (arrow + 0.15) * dx, y=y, text=label, font=s["ref_font"], justify="ML")
     x0, y0 = lon - length / 2 * dx, lat + (0.6 - h / 2) * dy
     fig.plot(data=[[x0, y0, 0.0, length], [x0, y0, 90.0, length]], **s["ref_vec"])
     fig.text(x=lon, y=lat + (0.3 - h / 2) * dy, text=f"{ref:g} mm/yr", font=s["ref_font"], justify="MC")
 
 
-def _velocity_map(mesh, layers, fig, scale, ref, title, topography, creep, region, name, show, style):
-    """Shared body: layers is a list of (Ve, Vn, vector-style key) drawn in order."""
+def _velocity_map(mesh, layers, fig, scale, ref, title, topography, creep, region, name, show, style,
+                  colour=None):
+    """Shared body: layers is a list of (Ve, Vn, vector-style key, legend label) drawn in order;
+    scale (cm per mm/yr) and ref (mm/yr) are set by the caller. colour = (per-triangle values,
+    cmap, colorbar kwargs) colours the last layer through a [0, 1] cpt and adds the colorbar."""
     _require_pygmt()
     s = _style(style)
     own = fig is None
     fig = pygmt.Figure() if own else fig
     region = region or region_of(mesh)
-    scale, ref = _velocity_defaults(mesh, scale, ref)
     ll = centroid_lonlat(mesh)[mesh.ind]
     with pygmt.config(**s["config"]):
         _velocity_base(fig, region, s, title, topography)
         if creep:
             _plot_creep(fig, mesh, s)
-        for Ve, Vn, key in layers:
-            fig.plot(data=_vectors(ll, np.asarray(Ve)[mesh.ind], np.asarray(Vn)[mesh.ind], scale), **s[key])
+        for i, (Ve, Vn, key, _) in enumerate(layers):
+            rows = _vectors(ll, np.asarray(Ve)[mesh.ind], np.asarray(Vn)[mesh.ind], scale)
+            if colour is not None and i == len(layers) - 1:
+                values, cmap, bar = colour
+                pygmt.makecpt(cmap=cmap, series=[0, 1])
+                rows = np.column_stack((rows[:, :2], np.asarray(values, dtype=float)[mesh.ind], rows[:, 2:]))
+                fig.plot(data=rows, cmap=True, **s["resid_index_vec"])
+            else:
+                fig.plot(data=rows, **s[key])
         _scale_bar(fig, region, s)
-        _reference_arrows(fig, region, scale, ref, s)
+        _reference_arrows(fig, region, scale, ref, s, [(label, key) for _, _, key, label in layers])
+        if colour is not None:
+            length, width = 0.8 * _height_cm(region, s), 0.5
+            fig.colorbar(position=f"JMR+o0.5c/0c+w{length:.2f}c/{width}c+v", **colour[2])
+            # end labels written inside the bar, rotated along it
+            x = 0.5 + width / 2
+            for label, just, y in (("random", "ML", -length / 2 + 0.15), ("systematic", "MR", length / 2 - 0.15)):
+                fig.text(position="MR", text=label, angle=90, justify=just, offset=f"{x}c/{y:.2f}c",
+                         font="7p,Helvetica,white", no_clip=True)
     if own:
         _finish(fig, name, show)
     return fig
@@ -375,17 +409,34 @@ def _velocity_map(mesh, layers, fig, scale, ref, title, topography, creep, regio
 def map_velocities(mesh, Ve=None, Vn=None, fig=None, scale=None, ref=None, title=None, topography=True,
                    creep=True, region=None, name=None, show=True, style=None):
     """Observed centroid velocities (gray) on shaded topography; model velocities (red) if Ve/Vn given."""
-    layers = [(mesh.vel_centroids.Ve, mesh.vel_centroids.Vn, "data_vec")]
+    layers = [(mesh.vel_centroids.Ve, mesh.vel_centroids.Vn, "data_vec", "Observed")]
     if Ve is not None:
-        layers.append((Ve, Vn, "model_vec"))
+        layers.append((Ve, Vn, "model_vec", "Model"))
+    scale, ref = _velocity_defaults(mesh, scale, ref)
     return _velocity_map(mesh, layers, fig, scale, ref, title, topography, creep, region, name, show, style)
 
 
 def map_residuals(mesh, Ve, Vn, fig=None, scale=None, ref=None, title=None, topography=True,
-                  creep=True, region=None, name=None, show=True, style=None):
-    """Residual velocities: observed centroid velocities minus the model (Ve, Vn)."""
-    layers = [(mesh.vel_centroids.Ve - np.asarray(Ve), mesh.vel_centroids.Vn - np.asarray(Vn), "resid_vec")]
-    return _velocity_map(mesh, layers, fig, scale, ref, title, topography, creep, region, name, show, style)
+                  creep=True, region=None, name=None, show=True, style=None, radius_km=50.0,
+                  cmap="turbo", misfit_index=True):
+    """Residual velocities: observed centroid velocities minus the model (Ve, Vn), on their own
+    scale (default: 95th-percentile residual 0.6 cm long), not the velocity scale.
+    misfit_index=True colours the vectors by the systematic misfit index (tools.systematic_misfit_index,
+    Johnson et al., 2024) over neighbours within radius_km: 0 random, 1 systematic (cmap, default
+    turbo); cells without neighbours are gray."""
+    layers = [(mesh.vel_centroids.Ve - np.asarray(Ve), mesh.vel_centroids.Vn - np.asarray(Vn), "resid_vec",
+               "Residual (observed - model)")]
+    scale, ref = _residual_defaults(mesh, Ve, Vn, scale, ref)
+    colour = None
+    if misfit_index:
+        Re, Rn = layers[0][0], layers[0][1]
+        index = np.full(len(Re), np.nan)
+        index[mesh.ind] = tools.systematic_misfit_index(mesh.tri_centroids[mesh.ind], np.asarray(Re)[mesh.ind],
+                                                        np.asarray(Rn)[mesh.ind], radius_km)
+        bar = dict(frame=["xa0.2f0.1+lSystematic misfit index"])
+        colour = (index, cmap, bar)
+    return _velocity_map(mesh, layers, fig, scale, ref, title, topography, creep, region, name, show, style,
+                         colour)
 
 
 # ----------------------------------------------------------------------------- principal directions

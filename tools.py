@@ -2,7 +2,7 @@ import os
 import numpy as np
 import shapely
 from mesh2d import smooth2, tricon2
-from scipy.spatial import Voronoi, Delaunay
+from scipy.spatial import Voronoi, Delaunay, cKDTree
 import params
 import pandas as pd
 import geopandas as gpd
@@ -589,6 +589,27 @@ def max_shear(Exx, Exy, Eyy):
     Vectorized. For a map of the best estimate pass the mean tensor (component means over
     realizations): the mean of per-realization magnitudes is biased upward by noise."""
     return np.sqrt(((np.asarray(Exx) - np.asarray(Eyy)) / 2) ** 2 + np.asarray(Exy) ** 2)
+
+
+def systematic_misfit_index(xy, Re, Rn, radius):
+    """Systematic misfit index of residual vectors (Johnson et al., 2024): for each site, the
+    absolute value of the mean dot product of its unit residual vector with the unit residuals of
+    the other sites within `radius` (same units as xy, e.g. km). 0: random, 1: systematic.
+    NaN where the residual is zero or no other site lies within the radius."""
+    xy = np.asarray(xy, dtype=float)
+    R = np.column_stack((np.asarray(Re, dtype=float), np.asarray(Rn, dtype=float)))
+    norm = np.hypot(R[:, 0], R[:, 1])
+    with np.errstate(invalid="ignore", divide="ignore"):
+        u = R / norm[:, None]
+    ok = np.isfinite(u).all(axis=1) & (norm > 0)
+    idx = np.full(len(xy), np.nan)
+    tree = cKDTree(xy[ok])
+    sites = np.flatnonzero(ok)
+    for k, nb in zip(sites, tree.query_ball_point(xy[ok], radius)):
+        nb = sites[[j for j in nb if sites[j] != k]]
+        if nb.size:
+            idx[k] = abs(np.mean(u[nb] @ u[k]))
+    return idx
 
 
 def principal_axes(Exx, Exy, Eyy):

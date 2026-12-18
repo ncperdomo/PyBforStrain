@@ -218,10 +218,34 @@ def test_nice_numbers():
     assert [gp._nice(x) for x in (0.37, 7.0, 180.0, 260.0, 4900.0)] == [0.25, 5.0, 100.0, 250.0, 2500.0]
 
 
-def test_velocity_scale_maps_p95_speed_to_length():
+def test_velocity_scale_maps_median_speed_to_length():
     mesh = make_tiny_mesh()
     v = mesh.vel_centroids.mag()[mesh.ind]
-    assert gp.velocity_scale(mesh, 2.0) * np.nanpercentile(v, 95) == pytest.approx(2.0)
+    assert gp.velocity_scale(mesh, 2.0) * np.nanmedian(v) == pytest.approx(2.0)
+    assert gp.velocity_scale(mesh) * np.nanmedian(v) == pytest.approx(0.6)
+
+
+def test_velocity_reference_is_nice_median_speed():
+    mesh = make_tiny_mesh()
+    v = mesh.vel_centroids.mag()[mesh.ind]
+    _, ref = gp._velocity_defaults(mesh, None, None)
+    assert ref == gp._nice(np.nanmedian(v))
+
+
+def test_residual_scale_maps_p95_residual_to_0_6_cm():
+    mesh = make_tiny_mesh()
+    Ve, Vn = mesh.vel_centroids.Ve * 0.9, mesh.vel_centroids.Vn * 0.9
+    r = np.hypot(mesh.vel_centroids.Ve - Ve, mesh.vel_centroids.Vn - Vn)[mesh.ind]
+    scale, ref = gp._residual_defaults(mesh, Ve, Vn, None, None)
+    assert scale * np.nanpercentile(r, 95) == pytest.approx(0.6)
+    assert ref == gp._nice(np.nanpercentile(r, 95))
+
+
+def test_vector_styles_observed_blue_and_thicker():
+    s = gp._style(None)
+    assert s["data_vec"]["fill"] == "blue"
+    width = lambda key: float(s[key]["pen"].split("p")[0])
+    assert width("model_vec") >= 0.5 and width("resid_vec") >= 0.5 and width("data_vec") > width("model_vec")
 
 
 def test_vectors_direction_and_length():
@@ -407,3 +431,96 @@ def test_max_shear_of_mean_tensor_cancels_noise():
     Exx, Exy, Eyy = np.array([[1.0], [-1.0]]), np.array([[0.5], [-0.5]]), np.zeros((2, 1))
     assert tools.max_shear(Exx.mean(0), Exy.mean(0), Eyy.mean(0))[0] == 0.0
     assert tools.max_shear(Exx, Exy, Eyy).mean(0)[0] > 0.5
+
+
+# --- velocity maps label each vector type in the key box
+
+def _texts(monkeypatch):
+    import pygmt
+    seen = []
+    real = pygmt.Figure.text
+    monkeypatch.setattr(pygmt.Figure, "text", lambda self, **k: seen.append(k.get("text")) or real(self, **k))
+    return seen
+
+
+@needs_pygmt
+def test_velocity_fit_map_labels_observed_and_model(figdir, monkeypatch):
+    seen = _texts(monkeypatch)
+    mesh = make_tiny_mesh()
+    gp.map_velocities(mesh, mesh.vel_centroids.Ve * 0.9, mesh.vel_centroids.Vn * 0.9, topography=False, show=False)
+    assert "Observed" in seen and "Model" in seen
+
+
+@needs_pygmt
+def test_velocity_data_map_labels_observed_only(figdir, monkeypatch):
+    seen = _texts(monkeypatch)
+    mesh = make_tiny_mesh()
+    gp.map_velocities(mesh, topography=False, show=False)
+    assert "Observed" in seen and "Model" not in seen
+
+
+@needs_pygmt
+def test_residual_map_labels_residuals(figdir, monkeypatch):
+    seen = _texts(monkeypatch)
+    mesh = make_tiny_mesh()
+    gp.map_residuals(mesh, mesh.vel_centroids.Ve * 0.9, mesh.vel_centroids.Vn * 0.9, topography=False, show=False)
+    assert any(t and t.startswith("Residual") for t in seen)
+
+
+# --- systematic misfit index of the residuals (Johnson et al., 2024)
+
+def test_misfit_index_parallel_residuals_are_systematic():
+    xy = np.array([[0.0, 0.0], [10.0, 0.0], [0.0, 10.0]])
+    np.testing.assert_allclose(tools.systematic_misfit_index(xy, [1.0, 2.0, 0.5], [1.0, 2.0, 0.5], 50.0), 1.0)
+
+
+def test_misfit_index_uses_absolute_mean_of_unit_dot_products():
+    # site 0 has one parallel and one antiparallel neighbour -> mean 0; magnitudes do not matter
+    xy = np.array([[0.0, 0.0], [10.0, 0.0], [-10.0, 0.0]])
+    idx = tools.systematic_misfit_index(xy, [1.0, 5.0, -0.1], [0.0, 0.0, 0.0], 15.0)
+    assert idx[0] == pytest.approx(0.0)
+    assert idx[1] == pytest.approx(1.0)            # only neighbour within 15 km is site 0, parallel
+
+
+def test_misfit_index_perpendicular_and_isolated():
+    xy = np.array([[0.0, 0.0], [10.0, 0.0], [500.0, 0.0]])
+    idx = tools.systematic_misfit_index(xy, [1.0, 0.0, 1.0], [0.0, 1.0, 0.0], 50.0)
+    assert idx[0] == pytest.approx(0.0) and idx[1] == pytest.approx(0.0)
+    assert np.isnan(idx[2])                        # no neighbour within the radius
+
+
+def test_misfit_index_random_residuals_are_low():
+    rng = np.random.default_rng(1)
+    xy = rng.uniform(0, 100, (400, 2))
+    idx = tools.systematic_misfit_index(xy, rng.normal(size=400), rng.normal(size=400), 30.0)
+    assert np.nanmean(idx) < 0.2
+
+
+@needs_pygmt
+def test_residual_map_colours_by_misfit_index_with_labelled_colorbar(figdir, monkeypatch):
+    import pygmt
+    bars, texts = [], []
+    real_bar, real_text = pygmt.Figure.colorbar, pygmt.Figure.text
+    monkeypatch.setattr(pygmt.Figure, "colorbar", lambda self, **k: bars.append(k) or real_bar(self, **k))
+    monkeypatch.setattr(pygmt.Figure, "text", lambda self, **k: texts.append(k) or real_text(self, **k))
+    mesh = make_tiny_mesh()
+    rng = np.random.default_rng(0)
+    Ve = mesh.vel_centroids.Ve + rng.normal(size=len(mesh.vel_centroids.Ve))
+    Vn = mesh.vel_centroids.Vn + rng.normal(size=len(mesh.vel_centroids.Vn))
+    gp.map_residuals(mesh, Ve, Vn, radius_km=50, topography=False, name="resid_index", show=False)
+    assert pdf_ok(figdir / "WUS_resid_index.pdf")
+    assert len(bars) == 1
+    frame = bars[0]["frame"]
+    assert frame[0].startswith("xa") and "+lSystematic misfit index" in frame[0]   # numeric 0 ... 1 ticks
+    inside = {k["text"]: k for k in texts if k.get("text") in ("random", "systematic")}
+    assert set(inside) == {"random", "systematic"} and all(k["angle"] == 90 for k in inside.values())
+
+
+@needs_pygmt
+def test_velocity_fit_map_has_no_colorbar(figdir, monkeypatch):
+    import pygmt
+    bars = []
+    monkeypatch.setattr(pygmt.Figure, "colorbar", lambda self, **k: bars.append(k))
+    mesh = make_tiny_mesh()
+    gp.map_velocities(mesh, mesh.vel_centroids.Ve * 0.9, mesh.vel_centroids.Vn * 0.9, topography=False, show=False)
+    assert bars == []
